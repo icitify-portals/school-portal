@@ -487,7 +487,8 @@ const adminMenuItems: MenuItem[] = [
         icon: BookOpen,
         module: "library",
         subItems: [
-            { name: "Library OPAC Hub", href: "/library" },
+            { name: "E-Library & OPAC Hub", href: "/library" },
+            { name: "E-Library APIs & Analytics", href: "/admin/library/elibrary-settings" },
             { name: "Manage Collections", href: "/admin/library" },
             { name: "Webcam Scanner", href: "/library/scan" },
         ]

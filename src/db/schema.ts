@@ -7991,5 +7991,37 @@ export const unifiedExamAssignmentsRelations = relations(unifiedExamAssignments,
   user: one(users, { fields: [unifiedExamAssignments.userId], references: [users.id] }),
 }));
 
+// --- REAL-TIME E-LIBRARY & STUDENT RESEARCH HUB ---
+export const elibraryBookmarks = mysqlTable('elibrary_bookmarks', {
+  id: int('id').autoincrement().primaryKey(),
+  userId: int('user_id').references(() => users.id).notNull(),
+  externalId: varchar('external_id', { length: 255 }).notNull(),
+  source: varchar('source', { length: 64 }).notNull(),
+  resourceType: varchar('resource_type', { length: 32 }).default('journal'),
+  title: varchar('title', { length: 500 }).notNull(),
+  authors: text('authors'),
+  publicationYear: int('publication_year'),
+  publisher: varchar('publisher', { length: 255 }),
+  doi: varchar('doi', { length: 255 }),
+  pdfUrl: text('pdf_url'),
+  externalUrl: text('external_url'),
+  coverUrl: text('cover_url'),
+  abstract: text('abstract'),
+  folderName: varchar('folder_name', { length: 120 }).default('General Research'),
+  notes: text('notes'),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow().onUpdateNow(),
+});
+
+export const elibrarySearchLogs = mysqlTable('elibrary_search_logs', {
+  id: int('id').autoincrement().primaryKey(),
+  userId: int('user_id').references(() => users.id),
+  query: varchar('query', { length: 255 }).notNull(),
+  sourceFilter: varchar('source_filter', { length: 64 }).default('all'),
+  resultsCount: int('results_count').default(0),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+
 
 
