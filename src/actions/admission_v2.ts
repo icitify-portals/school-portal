@@ -2243,7 +2243,11 @@ export async function assignMatricOnAdmissionOffer(applicationId: number) {
         const isUnlocked = wasAlreadyFinalized || feeCheck.verified;
 
         // Reuse existing matriculation number if already assigned for this programmeType
-        let matricNumber = String(formData.matricNumber || "").trim();
+        const { normalizeOfficialMatricNumber } = await import('@/lib/matric-format');
+        let matricNumber = normalizeOfficialMatricNumber(String(formData.matricNumber || "").trim(), {
+            programmeType,
+            studyMode,
+        });
         if (!matricNumber && existingStudentByUser?.matricNumber) {
             const existingMatUpper = existingStudentByUser.matricNumber.toUpperCase();
             if (programmeType === "HND" && existingMatUpper.includes("HND")) {
@@ -2593,7 +2597,11 @@ export async function ensureStudentOnboardingOnAcceptance(applicationId: number)
         }
 
         // Reuse or assign matriculation number
-        let matricNumber = String(formData.matricNumber || "").trim();
+        const { normalizeOfficialMatricNumber } = await import('@/lib/matric-format');
+        let matricNumber = normalizeOfficialMatricNumber(String(formData.matricNumber || "").trim(), {
+            programmeType,
+            studyMode,
+        });
         if (!matricNumber && application.studentId) {
             const linkedStudent = await db.query.students.findFirst({
                 where: eq(students.id, application.studentId)
@@ -2847,7 +2855,11 @@ export async function finalizeStudentAdmission(applicationId: number) {
         }
 
         // Reuse pre-generated matriculation number if already assigned on admission offer!
-        let matricNumber = String(formData.matricNumber || "").trim();
+        const { normalizeOfficialMatricNumber } = await import('@/lib/matric-format');
+        let matricNumber = normalizeOfficialMatricNumber(String(formData.matricNumber || "").trim(), {
+            programmeType,
+            studyMode,
+        });
 
         if (!matricNumber && application.studentId) {
             const linkedStudent = await db.query.students.findFirst({
