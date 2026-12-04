@@ -24,3 +24,41 @@ export function normalizeEmail(input: unknown): string {
 export function isValidEmailFormat(email: string): boolean {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
+
+const COMMON_DOMAIN_TYPOS: Record<string, string> = {
+    "gamil.com": "gmail.com",
+    "gmali.com": "gmail.com",
+    "gmal.com": "gmail.com",
+    "gnail.com": "gmail.com",
+    "gmaill.com": "gmail.com",
+    "gmail.con": "gmail.com",
+    "gmail.co": "gmail.com",
+    "gmail.cm": "gmail.com",
+    "yaho.com": "yahoo.com",
+    "yahooo.com": "yahoo.com",
+    "yahoo.con": "yahoo.com",
+    "yhoo.com": "yahoo.com",
+    "hotmial.com": "hotmail.com",
+    "hotmal.com": "hotmail.com",
+    "outlok.com": "outlook.com",
+    "outllok.com": "outlook.com",
+    "iclod.com": "icloud.com",
+};
+
+/**
+ * Detects obvious typos in major consumer email domains (e.g. @gamil.com -> @gmail.com)
+ * so applicants don't get stuck waiting for verification emails that bounce.
+ */
+export function detectEmailDomainTypo(email: string): { badDomain: string; suggestedDomain: string; suggestedEmail: string } | null {
+    const normalized = normalizeEmail(email);
+    const parts = normalized.split("@");
+    if (parts.length !== 2) return null;
+    const [local, domain] = parts;
+    const suggested = COMMON_DOMAIN_TYPOS[domain];
+    if (!suggested) return null;
+    return {
+        badDomain: domain,
+        suggestedDomain: suggested,
+        suggestedEmail: `${local}@${suggested}`,
+    };
+}

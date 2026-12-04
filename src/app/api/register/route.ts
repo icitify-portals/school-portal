@@ -7,7 +7,7 @@ import { checkRateLimit } from "@/lib/api-auth";
 import crypto from "crypto";
 import { sendEmail } from "@/lib/mail";
 import { emailVerificationTokens } from "@/db/schema";
-import { normalizeEmail, isValidEmailFormat } from "@/lib/email";
+import { normalizeEmail, isValidEmailFormat, detectEmailDomainTypo } from "@/lib/email";
 import { validatePasswordStrength } from "@/lib/password-validator";
 
 export async function POST(req: Request) {
@@ -27,6 +27,14 @@ export async function POST(req: Request) {
         if (!isValidEmailFormat(emailNorm)) {
             return NextResponse.json(
                 { message: "Invalid email address" },
+                { status: 400 }
+            );
+        }
+
+        const emailTypo = detectEmailDomainTypo(emailNorm);
+        if (emailTypo) {
+            return NextResponse.json(
+                { message: `Possible email typo detected: did you mean "${emailTypo.suggestedEmail}" instead of "@${emailTypo.badDomain}"? Please check your email address.` },
                 { status: 400 }
             );
         }
@@ -75,9 +83,9 @@ export async function POST(req: Request) {
 
         const userId = insertResult.insertId;
 
-        // Generate verification token
+        // Generate verification token (72 hours validity)
         const token = crypto.randomBytes(32).toString('hex');
-        const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
+        const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000); // 72 hours
 
         await db.insert(emailVerificationTokens).values({
             userId,
@@ -104,7 +112,7 @@ export async function POST(req: Request) {
                     </p>
                     <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 32px 0;">
                     <p style="color: #64748b; font-size: 12px; line-height: 1.5; margin: 0;">
-                        This verification link will expire in 24 hours. If you did not request this registration, please ignore this email.
+                        This verification link will expire in 72 hours. If you did not request this registration, please ignore this email.
                     </p>
                 </div>
             </div>

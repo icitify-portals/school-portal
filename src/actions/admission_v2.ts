@@ -3192,6 +3192,15 @@ export async function registerApplicant(data: any) {
         }
 
         // 1. Check if user exists
+        const { detectEmailDomainTypo } = await import('@/lib/email');
+        const emailTypo = detectEmailDomainTypo(cleanEmail);
+        if (emailTypo) {
+            return {
+                success: false,
+                error: `Possible email typo detected: did you mean "${emailTypo.suggestedEmail}" instead of "@${emailTypo.badDomain}"? Please check your email address.`,
+            };
+        }
+
         const existingUser = await db.query.users.findFirst({
             where: eq(users.email, cleanEmail)
         });
@@ -3201,7 +3210,7 @@ export async function registerApplicant(data: any) {
         if (existingUser) {
             // Check if email is verified
             if (!existingUser.emailVerified) {
-                return { success: false, error: "This email is registered but not yet verified. Please check your inbox for the verification link or contact support." };
+                return { success: false, error: "This email is registered but not yet verified. Please check your inbox/spam folder, or visit /verify-email to resend a fresh verification link." };
             }
 
             // This email is already registered — verify the submitted password matches
@@ -3234,9 +3243,9 @@ export async function registerApplicant(data: any) {
             });
             userId = userRes.insertId;
 
-            // Generate and send verification email for new users only
+            // Generate and send verification email for new users only (72 hours validity)
             const token = crypto.randomBytes(32).toString('hex');
-            const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+            const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000);
 
             await db.insert(emailVerificationTokens).values({
                 userId,
@@ -3250,7 +3259,7 @@ export async function registerApplicant(data: any) {
                 <p>Dear ${fullName},</p>
                 <p>Thank you for starting your admission application. Please verify your email address by clicking the link below:</p>
                 <a href="${verificationLink}" style="display:inline-block;padding:12px 24px;background:#059669;color:white;text-decoration:none;border-radius:8px;font-weight:bold;">Verify Email</a>
-                <p>This link will expire in 24 hours.</p>
+                <p>This link will expire in 72 hours.</p>
                 <p>After verification, you can log in and continue your application.</p>
             `;
             

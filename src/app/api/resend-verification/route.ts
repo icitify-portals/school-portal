@@ -25,15 +25,15 @@ export async function POST(req: Request) {
         }
 
         if (user.emailVerified) {
-            return NextResponse.json({ message: "Email is already verified. You can log in." }, { status: 400 });
+            return NextResponse.json({ message: "Email is already verified. You can log in.", alreadyVerified: true }, { status: 200 });
         }
 
         // Delete old tokens for this user
         await db.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, user.id));
 
-        // Generate new token
+        // Generate new token (72 hours validity)
         const token = crypto.randomBytes(32).toString('hex');
-        const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+        const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000);
 
         await db.insert(emailVerificationTokens).values({
             userId: user.id,
@@ -60,7 +60,7 @@ export async function POST(req: Request) {
                     </p>
                     <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 32px 0;">
                     <p style="color: #64748b; font-size: 12px; line-height: 1.5; margin: 0;">
-                        This verification link will expire in 24 hours. If you did not request this registration, please ignore this email.
+                        This verification link will expire in 72 hours. If you did not request this registration, please ignore this email.
                     </p>
                 </div>
             </div>
