@@ -13,7 +13,7 @@ import { isStudentMatricLocked, getLockedMatricStudentIds } from "@/lib/matric-v
 import { extractBiodataFields } from "@/lib/applicant-names";
 import { inArrayChunked } from "@/lib/db-helpers";
 
-export async function getStudents(options: { search?: string, page?: number, pageSize?: number, level?: number | string, sessionId?: string, semester?: string, departmentId?: number, programmeId?: number, status?: string, graduationYear?: number | string } = {}) {
+export async function getStudents(options: { search?: string, page?: number, pageSize?: number, level?: number | string, sessionId?: string, semester?: string, departmentId?: number, programmeId?: number, status?: string, graduationYear?: number | string, graduationYears?: string[] } = {}) {
     try {
         const allowed = await hasPermission("students.view") || 
             await hasPermission("students.manage") || 
@@ -191,17 +191,34 @@ export async function getStudents(options: { search?: string, page?: number, pag
             }
         }
 
-        const graduationYearCondition = options.graduationYear === "unassigned"
-            ? and(
+        const multiGradYears = Array.isArray(options.graduationYears) ? options.graduationYears.filter(Boolean) : [];
+        let graduationYearCondition: any = undefined;
+        if (multiGradYears.length > 0) {
+            const yrClauses: any[] = [];
+            for (const gy of multiGradYears) {
+                if (gy === "unassigned") {
+                    yrClauses.push(isNull(students.graduatedAt));
+                } else if (!isNaN(Number(gy))) {
+                    yrClauses.push(sql`YEAR(${students.graduatedAt}) = ${Number(gy)}`);
+                }
+            }
+            if (yrClauses.length > 0) {
+                graduationYearCondition = and(
+                    yrClauses.length === 1 ? yrClauses[0] : or(...yrClauses),
+                    sql`${students.status} IN ('nd_graduant','hnd_graduant','nd_graduated','hnd_graduated')`
+                );
+            }
+        } else if (options.graduationYear === "unassigned") {
+            graduationYearCondition = and(
                 isNull(students.graduatedAt),
                 sql`${students.status} IN ('nd_graduant','hnd_graduant','nd_graduated','hnd_graduated')`
-              )
-            : options.graduationYear && !isNaN(Number(options.graduationYear))
-                ? and(
-                    sql`YEAR(${students.graduatedAt}) = ${Number(options.graduationYear)}`,
-                    sql`${students.status} IN ('nd_graduant','hnd_graduant','nd_graduated','hnd_graduated')`
-                  )
-                : undefined;
+            );
+        } else if (options.graduationYear && !isNaN(Number(options.graduationYear))) {
+            graduationYearCondition = and(
+                sql`YEAR(${students.graduatedAt}) = ${Number(options.graduationYear)}`,
+                sql`${students.status} IN ('nd_graduant','hnd_graduant','nd_graduated','hnd_graduated')`
+            );
+        }
 
         // Session filter. "unassigned" buckets students with no current session,
         // which is the single largest cohort in the legacy data.
@@ -318,12 +335,18 @@ function escapeCsv(val: any): string {
 export async function exportStudentsAction(options: { 
     search?: string; 
     level?: number | string; 
+    levels?: string[];
     sessionId?: string; 
     semester?: string; 
     departmentId?: number; 
+    departmentIds?: number[];
     programmeId?: number; 
+    programmeIds?: number[];
+    studyModes?: string[];
     status?: string; 
     graduationYear?: number | string; 
+    graduationYears?: string[];
+    financialStatus?: "all" | "locked" | "clear";
 } = {}) {
     try {
         const allowed = await hasPermission("students.view") || 
@@ -379,46 +402,41 @@ export async function exportStudentsAction(options: {
             ? eq(students.status, 'active')
             : sql`(${students.status} NOT IN ('nd_graduant', 'nd_graduated', 'hnd_graduant', 'hnd_graduated') OR ${students.status} IS NULL)`;
 
-        if (typeof level === 'string') {
-            switch(level) {
+        const buildSingleLevelClause = (lvl: string) => {
+            switch (lvl) {
                 case "ND 1":
-                    levelCondition = and(
-                        eq(students.currentLevel, 1), 
+                    return and(
+                        eq(students.currentLevel, 1),
                         or(eq(students.programmeType, 'ND'), eq(programmes.programmeType, 'ND')),
                         eq(students.status, 'active')
                     );
-                    break;
                 case "ND 2":
-                    levelCondition = and(
-                        eq(students.currentLevel, 2), 
+                    return and(
+                        eq(students.currentLevel, 2),
                         or(eq(students.programmeType, 'ND'), eq(programmes.programmeType, 'ND')),
                         eq(students.status, 'active')
                     );
-                    break;
                 case "ND_GRADUANT":
                 case "ND_GRADUATED":
                 case "ND Graduant":
                 case "ND Graduated":
-                    levelCondition = or(eq(students.status, 'nd_graduant'), eq(students.status, 'nd_graduated'));
-                    break;
+                    return or(eq(students.status, 'nd_graduant'), eq(students.status, 'nd_graduated'));
                 case "HND 1":
-                    levelCondition = and(
-                        eq(students.currentLevel, 1), 
+                    return and(
+                        eq(students.currentLevel, 1),
                         or(eq(students.programmeType, 'HND'), eq(programmes.programmeType, 'HND')),
                         eq(students.status, 'active')
                     );
-                    break;
                 case "HND 2":
-                    levelCondition = and(
-                        eq(students.currentLevel, 2), 
+                    return and(
+                        eq(students.currentLevel, 2),
                         or(eq(students.programmeType, 'HND'), eq(programmes.programmeType, 'HND')),
                         eq(students.status, 'active')
                     );
-                    break;
                 case "ND 2 & HND 2":
                 case "ND 2, HND 2":
                 case "LEVEL_2":
-                    levelCondition = and(
+                    return and(
                         eq(students.currentLevel, 2),
                         or(
                             eq(students.programmeType, 'ND'),
@@ -428,11 +446,10 @@ export async function exportStudentsAction(options: {
                         ),
                         eq(students.status, 'active')
                     );
-                    break;
                 case "ND 1 & HND 1":
                 case "ND 1, HND 1":
                 case "LEVEL_1":
-                    levelCondition = and(
+                    return and(
                         eq(students.currentLevel, 1),
                         or(
                             eq(students.programmeType, 'ND'),
@@ -442,26 +459,81 @@ export async function exportStudentsAction(options: {
                         ),
                         eq(students.status, 'active')
                     );
-                    break;
                 case "HND_GRADUANT":
                 case "HND_GRADUATED":
                 case "HND Graduant":
                 case "HND Graduated":
-                    levelCondition = or(eq(students.status, 'hnd_graduant'), eq(students.status, 'hnd_graduated'));
-                    break;
+                    return or(eq(students.status, 'hnd_graduant'), eq(students.status, 'hnd_graduated'));
                 default:
-                    if (!isNaN(Number(level))) {
-                        levelCondition = eq(students.currentLevel, Number(level));
+                    if (!isNaN(Number(lvl))) {
+                        return eq(students.currentLevel, Number(lvl));
                     }
+                    return undefined;
             }
+        };
+
+        const multiLevels = Array.isArray(options.levels) ? options.levels.filter(Boolean) : [];
+        if (multiLevels.length > 0) {
+            const clauses = multiLevels.map(buildSingleLevelClause).filter(Boolean);
+            if (clauses.length === 1) levelCondition = clauses[0];
+            else if (clauses.length > 1) levelCondition = or(...clauses);
+        } else if (typeof level === 'string') {
+            levelCondition = buildSingleLevelClause(level);
         } else if (level !== undefined && level !== null) {
             levelCondition = eq(students.currentLevel, level);
         }
 
-        const departmentCondition = options.departmentId ? eq(students.deptId, options.departmentId) : undefined;
-        const programmeCondition = options.programmeId ? eq(students.programmeId, options.programmeId) : undefined;
+        const multiDeptIds = Array.isArray(options.departmentIds) ? options.departmentIds.map(Number).filter(n => !isNaN(n) && n > 0) : [];
+        const departmentCondition = multiDeptIds.length > 0
+            ? inArray(students.deptId, multiDeptIds)
+            : options.departmentId
+                ? eq(students.deptId, options.departmentId)
+                : undefined;
 
-        const levelImpliesGraduantStatus = level === "ND_GRADUANT" || level === "ND_GRADUATED"
+        const multiProgIds = Array.isArray(options.programmeIds) ? options.programmeIds.map(Number).filter(n => !isNaN(n) && n > 0) : [];
+        const programmeCondition = multiProgIds.length > 0
+            ? inArray(students.programmeId, multiProgIds)
+            : options.programmeId
+                ? eq(students.programmeId, options.programmeId)
+                : undefined;
+
+        let studyModeCondition: any = undefined;
+        const multiStudyModes = Array.isArray(options.studyModes) ? options.studyModes.filter(Boolean) : [];
+        if (multiStudyModes.length > 0) {
+            const modeClauses: any[] = [];
+            for (const sm of multiStudyModes) {
+                const lower = sm.toLowerCase();
+                if (lower.includes("part") || lower.includes("dpp")) {
+                    modeClauses.push(
+                        or(
+                            sql`LOWER(${students.studyMode}) IN ('part-time', 'part_time', 'dpp')`,
+                            like(students.matricNumber, 'DPP/%')
+                        )
+                    );
+                } else if (lower.includes("full")) {
+                    modeClauses.push(
+                        and(
+                            or(
+                                sql`LOWER(${students.studyMode}) IN ('full-time', 'full_time')`,
+                                isNull(students.studyMode)
+                            ),
+                            sql`(${students.matricNumber} IS NULL OR ${students.matricNumber} NOT LIKE 'DPP/%')`
+                        )
+                    );
+                }
+            }
+            if (modeClauses.length === 1) studyModeCondition = modeClauses[0];
+            else if (modeClauses.length > 1) studyModeCondition = or(...modeClauses);
+        }
+
+        const financialCondition = options.financialStatus === "locked"
+            ? eq(students.isFinanciallyLocked, true)
+            : options.financialStatus === "clear"
+                ? eq(students.isFinanciallyLocked, false)
+                : undefined;
+
+        const levelImpliesGraduantStatus = multiLevels.length > 0
+            || level === "ND_GRADUANT" || level === "ND_GRADUATED"
             || level === "ND Graduant" || level === "ND Graduated"
             || level === "HND_GRADUANT" || level === "HND_GRADUATED"
             || level === "HND Graduant" || level === "HND Graduated";
@@ -493,17 +565,34 @@ export async function exportStudentsAction(options: {
             }
         }
 
-        const graduationYearCondition = options.graduationYear === "unassigned"
-            ? and(
+        const multiGradYears = Array.isArray(options.graduationYears) ? options.graduationYears.filter(Boolean) : [];
+        let graduationYearCondition: any = undefined;
+        if (multiGradYears.length > 0) {
+            const yrClauses: any[] = [];
+            for (const gy of multiGradYears) {
+                if (gy === "unassigned") {
+                    yrClauses.push(isNull(students.graduatedAt));
+                } else if (!isNaN(Number(gy))) {
+                    yrClauses.push(sql`YEAR(${students.graduatedAt}) = ${Number(gy)}`);
+                }
+            }
+            if (yrClauses.length > 0) {
+                graduationYearCondition = and(
+                    yrClauses.length === 1 ? yrClauses[0] : or(...yrClauses),
+                    sql`${students.status} IN ('nd_graduant','hnd_graduant','nd_graduated','hnd_graduated')`
+                );
+            }
+        } else if (options.graduationYear === "unassigned") {
+            graduationYearCondition = and(
                 isNull(students.graduatedAt),
                 sql`${students.status} IN ('nd_graduant','hnd_graduant','nd_graduated','hnd_graduated')`
-              )
-            : options.graduationYear && !isNaN(Number(options.graduationYear))
-                ? and(
-                    sql`YEAR(${students.graduatedAt}) = ${Number(options.graduationYear)}`,
-                    sql`${students.status} IN ('nd_graduant','hnd_graduant','nd_graduated','hnd_graduated')`
-                  )
-                : undefined;
+            );
+        } else if (options.graduationYear && !isNaN(Number(options.graduationYear))) {
+            graduationYearCondition = and(
+                sql`YEAR(${students.graduatedAt}) = ${Number(options.graduationYear)}`,
+                sql`${students.status} IN ('nd_graduant','hnd_graduant','nd_graduated','hnd_graduated')`
+            );
+        }
 
         let sessionCondition: any = undefined;
         if (sessionId === "unassigned") {
@@ -533,6 +622,8 @@ export async function exportStudentsAction(options: {
             levelCondition,
             departmentCondition,
             programmeCondition,
+            studyModeCondition,
+            financialCondition,
             statusCondition,
             graduationYearCondition,
             sessionCondition,
@@ -701,13 +792,20 @@ export async function exportStudentsAction(options: {
             const [prog] = await db.select({ code: programmes.code, name: programmes.name }).from(programmes).where(eq(programmes.id, Number(options.programmeId))).limit(1);
             if (prog?.code || prog?.name) tag += `_${(prog.code || prog.name).replace(/[\/\s]/g, "_")}`;
         }
-        if (options.level) {
+        if (multiLevels.length > 0) {
+            tag += `_${multiLevels.map(l => l.replace(/[\/\s]/g, "")).join("_")}`;
+        } else if (options.level) {
             tag += `_${String(options.level).replace(/[\/\s]/g, "_")}`;
         }
-        if (options.status && options.status !== "all") {
+        if (multiStudyModes.length > 0) {
+            tag += `_${multiStudyModes.join("_")}`;
+        }
+        if (options.status && options.status !== "all" && multiLevels.length === 0) {
             tag += `_${String(options.status).replace(/[\/\s]/g, "_")}`;
         }
-        if (options.graduationYear) {
+        if (multiGradYears.length > 0) {
+            tag += `_grad_${multiGradYears.join("_")}`;
+        } else if (options.graduationYear) {
             tag += `_grad_${String(options.graduationYear).replace(/[\/\s]/g, "_")}`;
         }
 

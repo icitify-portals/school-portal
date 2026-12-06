@@ -5,7 +5,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Users, CheckCircle, Loader2, Search, FileUp, X, FileText, ShieldAlert, QrCode, Trash2, AlertTriangle, Lock, Unlock, CreditCard, Download, BookOpen } from "lucide-react";
+import { Users, CheckCircle, Loader2, Search, FileUp, X, FileText, ShieldAlert, QrCode, Trash2, AlertTriangle, Lock, Unlock, CreditCard, Download, BookOpen, SlidersHorizontal } from "lucide-react";
 import { getDepartments } from "@/actions/departments";
 import { getStudents, approveStudent, bulkImportStudents, toggleFinancialLock, togglePaymentLock, bulkTogglePaymentLock, getStudentSessionOptions, deleteStudentAccount, bulkDeleteStudentAccounts, exportStudentsAction } from "@/actions/students";
 import { getStudentBills, initializeOnBehalfCheckoutAction, postOnBehalfDirectPayment } from "@/actions/bursary";
@@ -52,6 +52,15 @@ function StudentsPageContent() {
     const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
     const [bulkDeleting, setBulkDeleting] = useState(false);
     const [exporting, setExporting] = useState(false);
+
+    // Multi-filter custom download modal state
+    const [showMultiExportModal, setShowMultiExportModal] = useState(false);
+    const [multiLevels, setMultiLevels] = useState<string[]>(["ND 1", "ND 2"]);
+    const [multiDeptIds, setMultiDeptIds] = useState<number[]>([]);
+    const [multiStudyModes, setMultiStudyModes] = useState<string[]>([]);
+    const [multiGradYears, setMultiGradYears] = useState<string[]>([]);
+    const [multiSessionId, setMultiSessionId] = useState<string>("");
+    const [multiFinStatus, setMultiFinStatus] = useState<"all" | "locked" | "clear">("all");
 
     // Pay on Behalf modal state
     const [payBehalfStudent, setPayBehalfStudent] = useState<any | null>(null);
@@ -537,20 +546,44 @@ function StudentsPageContent() {
 
     const handleExport = async (
         formatType: "csv" | "excel" = "csv",
-        overrideFilters?: { level?: string; status?: string; graduationYear?: string; programmeId?: number; clearLevel?: boolean; clearGradYear?: boolean; clearProgramme?: boolean }
+        overrideFilters?: {
+            level?: string;
+            levels?: string[];
+            status?: string;
+            graduationYear?: string;
+            graduationYears?: string[];
+            departmentIds?: number[];
+            programmeId?: number;
+            studyModes?: string[];
+            sessionId?: string;
+            financialStatus?: "all" | "locked" | "clear";
+            clearLevel?: boolean;
+            clearGradYear?: boolean;
+            clearProgramme?: boolean;
+            clearSearch?: boolean;
+        }
     ) => {
         setExporting(true);
         toast.info(`Preparing student ${formatType.toUpperCase()} export...`);
         try {
+            const hasMultiLevels = Boolean(overrideFilters?.levels && overrideFilters.levels.length > 0);
+            const hasMultiDepts = Boolean(overrideFilters?.departmentIds && overrideFilters.departmentIds.length > 0);
+            const hasMultiGradYears = Boolean(overrideFilters?.graduationYears && overrideFilters.graduationYears.length > 0);
+
             const res = await exportStudentsAction({
-                search,
-                level: overrideFilters?.clearLevel ? undefined : (overrideFilters?.level ?? level),
-                sessionId: sessionParam,
+                search: overrideFilters?.clearSearch ? "" : search,
+                level: (overrideFilters?.clearLevel || hasMultiLevels) ? undefined : (overrideFilters?.level ?? level),
+                levels: hasMultiLevels ? overrideFilters?.levels : undefined,
+                sessionId: overrideFilters?.sessionId !== undefined ? (overrideFilters.sessionId || undefined) : sessionParam,
                 semester: semesterParam,
-                departmentId: deptIdParam ? parseInt(deptIdParam) : undefined,
+                departmentId: hasMultiDepts ? undefined : (deptIdParam ? parseInt(deptIdParam) : undefined),
+                departmentIds: hasMultiDepts ? overrideFilters?.departmentIds : undefined,
                 programmeId: overrideFilters?.clearProgramme ? undefined : (overrideFilters?.programmeId ?? (progIdParam ? parseInt(progIdParam) : undefined)),
-                status: overrideFilters?.status ?? effectiveStatus,
-                graduationYear: overrideFilters?.clearGradYear ? undefined : (overrideFilters?.graduationYear ?? gradYearParam)
+                studyModes: overrideFilters?.studyModes && overrideFilters.studyModes.length > 0 ? overrideFilters.studyModes : undefined,
+                financialStatus: overrideFilters?.financialStatus,
+                status: hasMultiLevels ? undefined : (overrideFilters?.status ?? effectiveStatus),
+                graduationYear: (overrideFilters?.clearGradYear || hasMultiGradYears) ? undefined : (overrideFilters?.graduationYear ?? gradYearParam),
+                graduationYears: hasMultiGradYears ? overrideFilters?.graduationYears : undefined,
             });
 
             if (!res.success || !res.csvData) {
@@ -631,6 +664,16 @@ function StudentsPageContent() {
                     >
                         {exporting ? <Loader2 className="w-4 h-4 animate-spin text-emerald-700" /> : <Download className="w-4 h-4 text-emerald-700" />}
                         {exporting ? "Exporting..." : "Export CSV"}
+                    </Button>
+                    <Button
+                        onClick={() => setShowMultiExportModal(true)}
+                        disabled={exporting || loading}
+                        variant="outline"
+                        className="rounded-xl font-bold text-xs uppercase tracking-widest h-10 border-indigo-300 bg-indigo-600 text-white hover:bg-indigo-700 hover:text-white gap-2 shadow-xs disabled:opacity-60"
+                        title="Select multiple levels (e.g. ND 1 + ND 2, ND 2 + HND 2, ND 1 + ND 2 + HND 1), departments, or study modes to download"
+                    >
+                        <SlidersHorizontal className="w-4 h-4 text-white" />
+                        Multi-Filter Download
                     </Button>
                     
                     <select
@@ -1588,6 +1631,302 @@ function StudentsPageContent() {
                                 {payMode === "gateway" ? "Proceed to Gateway" : "Record Payment"}
                             </Button>
                         )}
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* Multi-Filter Custom Student Download Modal */}
+            <Dialog open={showMultiExportModal} onOpenChange={setShowMultiExportModal}>
+                <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl">
+                    <DialogHeader>
+                        <DialogTitle className="text-xl font-black text-slate-900 flex items-center gap-2">
+                            <SlidersHorizontal className="w-5 h-5 text-indigo-600" />
+                            Multi-Filter Student Data Download
+                        </DialogTitle>
+                        <DialogDescription>
+                            Select any combination of levels, departments, study modes, or graduation years to download as one filtered Excel or CSV dataset.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="space-y-5 py-2">
+                        {/* 1. Multi-Select Levels & Cohorts */}
+                        <div className="space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <label className="text-xs font-black uppercase tracking-wider text-slate-700">
+                                    1. Select Levels / Cohorts (Multi-Select)
+                                </label>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {[
+                                        { label: "All Active", vals: ["ND 1", "ND 2", "HND 1", "HND 2"] },
+                                        { label: "ND 1 & ND 2", vals: ["ND 1", "ND 2"] },
+                                        { label: "HND 1 & HND 2", vals: ["HND 1", "HND 2"] },
+                                        { label: "ND 2 & HND 2", vals: ["ND 2", "HND 2"] },
+                                        { label: "ND 1, ND 2 & HND 1", vals: ["ND 1", "ND 2", "HND 1"] },
+                                        { label: "Clear", vals: [] },
+                                    ].map((preset) => (
+                                        <button
+                                            key={preset.label}
+                                            type="button"
+                                            onClick={() => setMultiLevels(preset.vals)}
+                                            className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-indigo-100 text-[10px] font-bold text-slate-700 hover:text-indigo-700 transition-colors"
+                                        >
+                                            {preset.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                                {[
+                                    { id: "ND 1", label: "ND 1 (Active)", tone: "indigo" },
+                                    { id: "ND 2", label: "ND 2 (Active)", tone: "indigo" },
+                                    { id: "HND 1", label: "HND 1 (Active)", tone: "emerald" },
+                                    { id: "HND 2", label: "HND 2 (Active)", tone: "emerald" },
+                                    { id: "ND_GRADUANT", label: "ND Graduants", tone: "amber" },
+                                    { id: "HND_GRADUANT", label: "HND Graduants", tone: "purple" },
+                                ].map((lvl) => {
+                                    const checked = multiLevels.includes(lvl.id);
+                                    return (
+                                        <label
+                                            key={lvl.id}
+                                            className={`flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer transition-all text-xs font-bold ${
+                                                checked
+                                                    ? "border-indigo-500 bg-indigo-50 text-indigo-900 shadow-xs"
+                                                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                                            }`}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={checked}
+                                                onChange={(e) => {
+                                                    if (e.target.checked) {
+                                                        setMultiLevels((prev) => [...prev, lvl.id]);
+                                                    } else {
+                                                        setMultiLevels((prev) => prev.filter((x) => x !== lvl.id));
+                                                    }
+                                                }}
+                                                className="w-4 h-4 accent-indigo-600 rounded"
+                                            />
+                                            {lvl.label}
+                                        </label>
+                                    );
+                                })}
+                            </div>
+                            <p className="text-[11px] text-slate-500">
+                                {multiLevels.length > 0
+                                    ? `Selected: ${multiLevels.join(", ")}`
+                                    : "No level checked — will export all statuses/levels matching other filters."}
+                            </p>
+                        </div>
+
+                        {/* 2. Multi-Select Departments */}
+                        {departmentsList.length > 0 && (
+                            <div className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                    <label className="text-xs font-black uppercase tracking-wider text-slate-700">
+                                        2. Departments (Optional — leave unchecked for All)
+                                    </label>
+                                    {multiDeptIds.length > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setMultiDeptIds([])}
+                                            className="text-[11px] font-bold text-indigo-600 hover:underline"
+                                        >
+                                            Reset All Depts
+                                        </button>
+                                    )}
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                    {departmentsList.map((d: any) => {
+                                        const checked = multiDeptIds.includes(d.id);
+                                        return (
+                                            <label
+                                                key={d.id}
+                                                className={`px-3 py-1.5 rounded-xl border cursor-pointer text-xs font-bold flex items-center gap-2 transition-all ${
+                                                    checked
+                                                        ? "border-indigo-500 bg-indigo-50 text-indigo-800"
+                                                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                                                }`}
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    checked={checked}
+                                                    onChange={(e) => {
+                                                        if (e.target.checked) {
+                                                            setMultiDeptIds((prev) => [...prev, d.id]);
+                                                        } else {
+                                                            setMultiDeptIds((prev) => prev.filter((id) => id !== d.id));
+                                                        }
+                                                    }}
+                                                    className="w-3.5 h-3.5 accent-indigo-600"
+                                                />
+                                                {d.name}
+                                            </label>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* 3. Study Mode & Financial Status */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="space-y-2">
+                                <label className="text-xs font-black uppercase tracking-wider text-slate-700 block">
+                                    3. Study Mode (Optional)
+                                </label>
+                                <div className="flex gap-2">
+                                    {[
+                                        { id: "full-time", label: "Full-Time" },
+                                        { id: "part-time", label: "Part-Time / DPP" },
+                                    ].map((sm) => {
+                                        const checked = multiStudyModes.includes(sm.id);
+                                        return (
+                                            <label
+                                                key={sm.id}
+                                                className={`flex-1 flex items-center justify-center gap-2 p-2.5 rounded-xl border cursor-pointer text-xs font-bold ${
+                                                    checked
+                                                        ? "border-indigo-500 bg-indigo-50 text-indigo-800"
+                                                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                                                }`}
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    checked={checked}
+                                                    onChange={(e) => {
+                                                        if (e.target.checked) setMultiStudyModes((prev) => [...prev, sm.id]);
+                                                        else setMultiStudyModes((prev) => prev.filter((x) => x !== sm.id));
+                                                    }}
+                                                    className="w-3.5 h-3.5 accent-indigo-600"
+                                                />
+                                                {sm.label}
+                                            </label>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            <div className="space-y-2">
+                                <label className="text-xs font-black uppercase tracking-wider text-slate-700 block">
+                                    4. Financial Status (Optional)
+                                </label>
+                                <select
+                                    value={multiFinStatus}
+                                    onChange={(e) => setMultiFinStatus(e.target.value as any)}
+                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700 bg-white"
+                                >
+                                    <option value="all">All Financial Statuses</option>
+                                    <option value="clear">Clear (Unlocked / Paid)</option>
+                                    <option value="locked">Financially Locked</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        {/* 5. Academic Session & Graduation Years */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="space-y-2">
+                                <label className="text-xs font-black uppercase tracking-wider text-slate-700 block">
+                                    5. Academic Session (Optional)
+                                </label>
+                                <select
+                                    value={multiSessionId}
+                                    onChange={(e) => setMultiSessionId(e.target.value)}
+                                    className="w-full h-10 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700 bg-white"
+                                >
+                                    <option value="">All Academic Sessions</option>
+                                    {sessions.map((s: any) => (
+                                        <option key={s.id} value={String(s.id)}>
+                                            {s.name} {s.isCurrent ? "(Current)" : ""}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            {(multiLevels.includes("ND_GRADUANT") || multiLevels.includes("HND_GRADUANT")) && (
+                                <div className="space-y-2">
+                                    <label className="text-xs font-black uppercase tracking-wider text-slate-700 block">
+                                        Graduation Years (Multi-Select)
+                                    </label>
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {graduationYears.map((y) => {
+                                            const ys = String(y);
+                                            const checked = multiGradYears.includes(ys);
+                                            return (
+                                                <label
+                                                    key={ys}
+                                                    className={`px-2.5 py-1 rounded-lg border cursor-pointer text-xs font-bold flex items-center gap-1.5 ${
+                                                        checked
+                                                            ? "border-amber-500 bg-amber-50 text-amber-800"
+                                                            : "border-slate-200 bg-white text-slate-600"
+                                                    }`}
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={checked}
+                                                        onChange={(e) => {
+                                                            if (e.target.checked) setMultiGradYears((prev) => [...prev, ys]);
+                                                            else setMultiGradYears((prev) => prev.filter((x) => x !== ys));
+                                                        }}
+                                                        className="w-3 h-3 accent-amber-600"
+                                                    />
+                                                    {ys}
+                                                </label>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    <DialogFooter className="gap-2 pt-3 border-t border-slate-100">
+                        <Button
+                            variant="outline"
+                            onClick={() => setShowMultiExportModal(false)}
+                            className="rounded-xl font-bold text-xs"
+                        >
+                            Cancel
+                        </Button>
+                        <Button
+                            variant="outline"
+                            disabled={exporting}
+                            onClick={async () => {
+                                await handleExport("csv", {
+                                    levels: multiLevels,
+                                    departmentIds: multiDeptIds,
+                                    studyModes: multiStudyModes,
+                                    graduationYears: multiGradYears,
+                                    sessionId: multiSessionId,
+                                    financialStatus: multiFinStatus,
+                                    clearProgramme: true,
+                                    clearSearch: true,
+                                });
+                                setShowMultiExportModal(false);
+                            }}
+                            className="rounded-xl font-bold text-xs border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 gap-1.5"
+                        >
+                            {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                            Download CSV
+                        </Button>
+                        <Button
+                            disabled={exporting}
+                            onClick={async () => {
+                                await handleExport("excel", {
+                                    levels: multiLevels,
+                                    departmentIds: multiDeptIds,
+                                    studyModes: multiStudyModes,
+                                    graduationYears: multiGradYears,
+                                    sessionId: multiSessionId,
+                                    financialStatus: multiFinStatus,
+                                    clearProgramme: true,
+                                    clearSearch: true,
+                                });
+                                setShowMultiExportModal(false);
+                            }}
+                            className="rounded-xl font-bold text-xs bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5"
+                        >
+                            {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                            Download Excel (.xlsx)
+                        </Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
