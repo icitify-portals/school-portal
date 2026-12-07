@@ -173,7 +173,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                         }
                     }
 
-                    if (user && (user.role === 'student' || user.role === 'applicant' || user.role === 'fresher')) {
+                    if (user && (user.role === 'student' || user.role === 'fresher')) {
                         const [stu] = await db.select().from(students)
                             .where(and(
                                 eq(students.userId, user.id),
@@ -571,34 +571,29 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                     }
                 }
 
-                // If user is marked as applicant, promote to student if they have an active student row
-                // or have paid their acceptance fee on admissionApplicationsV2
+                // Sequence enforcement: an applicant ONLY becomes a student AFTER paying their acceptance fee.
+                // Do NOT promote solely because a pre-assigned students row exists (e.g. NELFUND pre-matriculation).
                 if (user.role === 'applicant') {
-                    if (studentRecord) {
+                    const { admissionApplicationsV2 } = await import("@/db/schema");
+                    const [paidApp] = await db.select({ id: admissionApplicationsV2.id })
+                        .from(admissionApplicationsV2)
+                        .where(and(
+                            eq(admissionApplicationsV2.applicantId, user.id),
+                            eq(admissionApplicationsV2.acceptancePaymentStatus, 'paid')
+                        ))
+                        .limit(1);
+                    if (paidApp) {
                         user.role = 'student';
                         await db.update(users).set({ role: 'student', status: 'active' }).where(eq(users.id, user.id));
-                    } else {
-                        const { admissionApplicationsV2 } = await import("@/db/schema");
-                        const [paidApp] = await db.select({ id: admissionApplicationsV2.id })
-                            .from(admissionApplicationsV2)
-                            .where(and(
-                                eq(admissionApplicationsV2.applicantId, user.id),
-                                eq(admissionApplicationsV2.acceptancePaymentStatus, 'paid')
-                            ))
-                            .limit(1);
-                        if (paidApp) {
-                            user.role = 'student';
-                            await db.update(users).set({ role: 'student', status: 'active' }).where(eq(users.id, user.id));
-                            try {
-                                const { ensureStudentOnboardingOnAcceptance } = await import("@/actions/admission_v2");
-                                await ensureStudentOnboardingOnAcceptance(paidApp.id);
-                                const [newStu] = await db.select().from(students)
-                                    .where(and(eq(students.userId, user.id), isNull(students.deletedAt)))
-                                    .limit(1);
-                                if (newStu) studentRecord = newStu;
-                            } catch (e) {
-                                console.error("[auth.ts] Student onboarding on login error:", e);
-                            }
+                        try {
+                            const { ensureStudentOnboardingOnAcceptance } = await import("@/actions/admission_v2");
+                            await ensureStudentOnboardingOnAcceptance(paidApp.id);
+                            const [newStu] = await db.select().from(students)
+                                .where(and(eq(students.userId, user.id), isNull(students.deletedAt)))
+                                .limit(1);
+                            if (newStu) studentRecord = newStu;
+                        } catch (e) {
+                            console.error("[auth.ts] Student onboarding on login error:", e);
                         }
                     }
                 }
@@ -701,7 +696,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                         token.schoolPortalId = (dbUser as any).schoolPortalId;
                         token.requiresPasswordChange = (dbUser as any).requiresPasswordChange;
 
-                        if (dbUser.role === 'student' || dbUser.role === 'applicant' || dbUser.role === 'fresher') {
+                        if (dbUser.role === 'student' || dbUser.role === 'fresher') {
                             const [stu] = await db.select().from(students).where(eq(students.userId, dbUser.id)).limit(1);
                             if (stu) {
                                 token.role = 'student';
@@ -711,6 +706,18 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                                         token.matricNumber = stu.matricNumber;
                                     }
                                 }
+                            }
+                        } else if (dbUser.role === 'applicant') {
+                            const { admissionApplicationsV2 } = await import("@/db/schema");
+                            const [paidApp] = await db.select({ id: admissionApplicationsV2.id })
+                                .from(admissionApplicationsV2)
+                                .where(and(
+                                    eq(admissionApplicationsV2.applicantId, dbUser.id),
+                                    eq(admissionApplicationsV2.acceptancePaymentStatus, 'paid')
+                                ))
+                                .limit(1);
+                            if (paidApp) {
+                                token.role = 'student';
                             }
                         }
 
@@ -736,15 +743,23 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                 const cookieStore = await cookies();
                 const impersonatedId = cookieStore.get("impersonated_id")?.value;
                 const impersonatedRole = cookieStore.get("impersonated_role")?.value;
+                const impersonatedEmail = cookieStore.get("impersonated_email")?.value;
+                const impersonatedName = cookieStore.get("impersonated_name")?.value;
                 const originalAdminId = cookieStore.get("original_admin_id")?.value;
 
-                if (impersonatedId && originalAdminId && ['admin', 'superadmin', 'icitify_dev'].includes(token.role as string)) {
+                if (impersonatedId && originalAdminId && ['admin', 'superadmin', 'dvc', 'bursar', 'registrar', 'admission_officer', 'icitify_dev'].includes((token.role as string)?.toLowerCase() || '')) {
                     (session.user as any).impersonating = true;
                     (session.user as any).originalId = originalAdminId;
                     (session.user as any).originalRole = token.role;
                     (session.user as any).id = impersonatedId;
                     if (impersonatedRole) {
                         (session.user as any).role = impersonatedRole;
+                    }
+                    if (impersonatedEmail) {
+                        session.user.email = impersonatedEmail;
+                    }
+                    if (impersonatedName) {
+                        session.user.name = impersonatedName;
                     }
                 }
             } catch (e) {

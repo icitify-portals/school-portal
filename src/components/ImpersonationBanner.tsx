@@ -13,12 +13,14 @@ export function ImpersonationBanner() {
 
     if (!(session?.user as any)?.impersonating) return null;
 
+    const impersonatedRole = ((session?.user as any)?.role || "").toLowerCase();
+
     const handleStop = async () => {
         const res = await stopImpersonating();
         if (res.success) {
             toast.success("Returned to Admin context");
             // Hard refresh to clear session overrides and reload modules
-            window.location.href = "/admin/students";
+            window.location.href = impersonatedRole === "applicant" ? "/admin/admission/v2" : "/admin/students";
         } else {
             toast.error(res.error || "Failed to stop impersonation");
         }
@@ -34,6 +36,11 @@ export function ImpersonationBanner() {
                     <span className="text-xs font-black uppercase tracking-widest italic">Admin Mode:</span>
                     <span className="text-sm font-bold flex items-center gap-2">
                         <User className="w-3 h-3" /> Viewing as {session?.user?.name || "User"}
+                        {impersonatedRole && (
+                            <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-black uppercase tracking-widest">
+                                {impersonatedRole}
+                            </span>
+                        )}
                     </span>
                 </div>
             </div>

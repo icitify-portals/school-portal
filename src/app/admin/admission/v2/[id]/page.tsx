@@ -7,9 +7,10 @@ import {
     FileText, User, Mail, Phone, Calendar, CheckCircle2, XCircle, AlertCircle,
     Loader2, ArrowLeft, Printer, CreditCard, GraduationCap, BookOpen, Hash,
     Image as ImageIcon, ChevronDown, ChevronUp, Shield, ShieldAlert, ShieldCheck, Edit, Lock,
-    Download
+    Download, LogIn
 } from "lucide-react";
 import { getAdminV2ApplicationDetail, updateAdmissionStatus, confirmAdmissionPayment, confirmAcceptancePayment, reverseAdmissionPayment, adminConfirmProcessingFeePayment, reverseProcessingFeePayment, adminConfirmAcceptancePayment, reverseAcceptancePayment, updateApplicantData, changeApplicantProgramme, getAdmissionAcademicUnits, updateApplicantMatricNumber } from "@/actions/admission_v2";
+import { impersonateUser } from "@/actions/impersonation";
 import { getBrandingSettings } from "@/actions/settings";
 import { verifyUserEmailManually, resetUserPassword } from "@/actions/user-actions";
 import { cn } from "@/lib/utils";
@@ -1301,8 +1302,21 @@ export default function V2ApplicationDetailPage() {
                                             </span>
                                         </div>
                                     )}
-                                    <div className="pt-3 border-t border-slate-200">
-                                        <Link href={`/admin/users?search=${encodeURIComponent(app.userAccountInfo.email)}`}>
+                                    <div className="pt-3 border-t border-slate-200 space-y-2">
+                                        <Button
+                                            onClick={async () => {
+                                                const res = await impersonateUser(app.userAccountInfo.id, 'applicant');
+                                                if (res.success) {
+                                                    window.location.href = `/applicant/application/${app.id}`;
+                                                } else {
+                                                    toast.error(res.error || "Failed to log in as applicant");
+                                                }
+                                            }}
+                                            className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[10px] uppercase tracking-widest py-3 flex items-center justify-center gap-2"
+                                        >
+                                            <LogIn className="w-3.5 h-3.5" /> Login as Applicant
+                                        </Button>
+                                        <Link href={`/admin/users?search=${encodeURIComponent(app.userAccountInfo.email)}`} className="block">
                                             <Button variant="outline" className="w-full rounded-xl border-slate-300 text-slate-600 font-black text-[10px] uppercase tracking-widest py-3">
                                                 View User Account
                                             </Button>

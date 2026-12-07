@@ -348,7 +348,7 @@ function UserManagementPageContent() {
                                                         if (confirm(`Do you want to log in as ${user.name}?`)) {
                                                             const res = await impersonateUser(user.id);
                                                             if (res.success) {
-                                                                window.location.href = "/";
+                                                                window.location.href = res.redirectPath || "/dashboard";
                                                             } else {
                                                                 alert(res.error);
                                                             }

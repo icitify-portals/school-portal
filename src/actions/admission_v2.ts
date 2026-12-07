@@ -2529,8 +2529,8 @@ export async function ensureStudentOnboardingOnAcceptance(applicationId: number)
             where: eq(admissionApplicationsV2.id, applicationId)
         });
 
-        if (!application || (application.status !== 'admitted' && application.acceptancePaymentStatus !== 'paid')) {
-            return { success: false, error: "Application is not admitted or acceptance fee is not paid." };
+        if (!application || application.acceptancePaymentStatus !== 'paid') {
+            return { success: false, error: "Acceptance fee must be paid before onboarding as a student." };
         }
 
         const template = await db.query.admissionFormTemplates.findFirst({

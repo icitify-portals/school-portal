@@ -4,12 +4,12 @@ import { cookies } from "next/headers";
 import { auth } from "@/auth";
 import { revalidatePath } from "next/cache";
 
-export async function impersonateUser(targetUserId: number) {
+export async function impersonateUser(targetUserId: number, overrideRole?: 'applicant' | 'student') {
     try {
         const session = await auth();
         const actorRole = (session?.user as any)?.role?.toLowerCase() || "";
 
-        const allowedRoles = ['superadmin', 'admin', 'dvc', 'bursar', 'registrar', 'icitify_dev'];
+        const allowedRoles = ['superadmin', 'admin', 'dvc', 'bursar', 'registrar', 'admission_officer', 'icitify_dev'];
         if (!session?.user || !allowedRoles.includes(actorRole) || !session.user.id) {
             return { error: "Unauthorized. Admin access required." };
         }
@@ -56,12 +56,32 @@ export async function impersonateUser(targetUserId: number) {
             path: "/",
         });
 
-        cookieStore.set("impersonated_role", targetUser.role || 'student', {
+        const effectiveRole = overrideRole || targetUser.role || 'student';
+
+        cookieStore.set("impersonated_role", effectiveRole, {
             httpOnly: true,
             secure: process.env.NODE_ENV === "production",
             sameSite: "lax",
             path: "/",
         });
+
+        if (targetUser.email) {
+            cookieStore.set("impersonated_email", targetUser.email, {
+                httpOnly: true,
+                secure: process.env.NODE_ENV === "production",
+                sameSite: "lax",
+                path: "/",
+            });
+        }
+
+        if (targetUser.name) {
+            cookieStore.set("impersonated_name", targetUser.name, {
+                httpOnly: true,
+                secure: process.env.NODE_ENV === "production",
+                sameSite: "lax",
+                path: "/",
+            });
+        }
 
         // Store original ID to allow return
         cookieStore.set("original_admin_id", session.user.id.toString(), {
@@ -72,7 +92,8 @@ export async function impersonateUser(targetUserId: number) {
         });
 
         revalidatePath("/");
-        return { success: true };
+        const redirectPath = effectiveRole === 'applicant' ? '/applicant' : '/dashboard';
+        return { success: true, redirectPath, role: effectiveRole };
     } catch (error) {
         console.error("Impersonation Error:", error);
         return { error: "Failed to start impersonation." };
@@ -91,6 +112,8 @@ export async function stopImpersonating() {
         const cookieStore = await cookies();
         cookieStore.delete("impersonated_id");
         cookieStore.delete("impersonated_role");
+        cookieStore.delete("impersonated_email");
+        cookieStore.delete("impersonated_name");
         cookieStore.delete("original_admin_id");
 
         revalidatePath("/");

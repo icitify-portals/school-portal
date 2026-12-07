@@ -6,9 +6,10 @@ import { Button } from "@/components/ui/button";
 import {
     FileText, Search, Loader2, User, Calendar, CheckCircle2,
     XCircle, AlertCircle, Activity, Filter, ExternalLink, ChevronLeft, ChevronRight,
-    CheckSquare, Square, Download, FileSpreadsheet, Printer, Trash2
+    CheckSquare, Square, Download, FileSpreadsheet, Printer, Trash2, LogIn
 } from "lucide-react";
 import { getAdminV2Applications, bulkUpdateAdmissionStatus, getAdmissionTemplates, exportAdminV2Applications, deleteAdmissionApplication, bulkDeleteAdmissionApplications, getAdmissionAcademicUnits, generateBulkApplicantFilesZip, markExamAttendanceAction, syncApplicantProfileDataFromForms } from "@/actions/admission_v2";
+import { impersonateUser } from "@/actions/impersonation";
 import * as xlsx from "xlsx";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -958,6 +959,23 @@ function AdminV2ApplicationsContent() {
                                             </td>
                                             <td className="px-6 py-5 text-right">
                                                 <div className="flex items-center justify-end gap-2">
+                                                    {app.applicantId && (
+                                                        <Button
+                                                            onClick={async () => {
+                                                                const res = await impersonateUser(app.applicantId, 'applicant');
+                                                                if (res.success) {
+                                                                    window.location.href = `/applicant/application/${app.id}`;
+                                                                } else {
+                                                                    toast.error(res.error || "Failed to log in as applicant");
+                                                                }
+                                                            }}
+                                                            variant="outline"
+                                                            className="rounded-xl border-emerald-200 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 font-black text-[9px] uppercase tracking-widest px-3 py-2"
+                                                            title="Log in as Applicant to view or pay application fees"
+                                                        >
+                                                            <LogIn className="w-3 h-3 mr-1" /> Applicant
+                                                        </Button>
+                                                    )}
                                                     <Link href={`/admin/admission/v2/${app.id}`}>
                                                         <Button className="rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[9px] uppercase tracking-widest px-4 py-2 shadow-lg shadow-indigo-100">
                                                             <ExternalLink className="w-3 h-3 mr-1.5" /> Review
