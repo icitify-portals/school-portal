@@ -22,7 +22,7 @@ const DEFAULT_PROCESSING_FEE_PER_ITEM = 1000;
 // Internal configuration constants (NOT exported because "use server" files can only export async functions)
 const ALATPAY_CERT_CONFIG = {
     businessId: process.env.NEXT_PUBLIC_ALATPAY_BUSINESS_ID_CERT || "254d0a99-84ce-4cb0-3828-08dddfda2e81",
-    publicKey: process.env.NEXT_PUBLIC_ALATPAY_API_KEY_CERT || "8d20bef5b57f4972a7a05e7156d295c2",
+    publicKey: process.env.NEXT_PUBLIC_ALATPAY_API_KEY_CERT || "481ead739727420cbb0fd96dcf4626c9",
     secretKey: process.env.ALATPAY_SECRET_KEY_CERT || "a7ec45eaf7794660b4e93ee3be4e6618",
     accountName: "FSS TECH STUDIO-CERT",
     accountNumber: "0126932593",
@@ -31,7 +31,7 @@ const ALATPAY_CERT_CONFIG = {
 
 const ALATPAY_ICT_CONFIG = {
     businessId: process.env.NEXT_PUBLIC_ALATPAY_BUSINESS_ID_ICT || "181087d9-ec63-4efa-e9f3-08dddfe20b95",
-    publicKey: process.env.NEXT_PUBLIC_ALATPAY_API_KEY_ICT || "84d105bdef7f420b887c442ff7092027",
+    publicKey: process.env.NEXT_PUBLIC_ALATPAY_API_KEY_ICT || "ce7cb0ed0dca464fa0ac0bf12458e3f9",
     secretKey: process.env.ALATPAY_SECRET_KEY_ICT || "84906058329b463ab53e525ef46da903",
     accountName: "FSS TECH STUDIO-ICT",
     accountNumber: "0126932586",

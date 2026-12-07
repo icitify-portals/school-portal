@@ -450,10 +450,11 @@ export class AlatpayAdapter implements PaymentGatewayAdapter {
             }
         }
 
-        // Fallback to server-side env vars if no subaccount mapping was found
-        // (Next.js doesn't bake NEXT_PUBLIC_ vars into Docker builds if .env is missing at build-time)
-        if (!targetBusinessId) targetBusinessId = process.env.NEXT_PUBLIC_ALATPAY_BUSINESS_ID_MAIN;
-        if (!publicKey) publicKey = process.env.NEXT_PUBLIC_ALATPAY_API_KEY_MAIN;
+        // Resolve matched Business ID + rotated Public Key (protects against stale/expired DB keys and prevents MAIN key mismatches)
+        const { resolveAlatpayPublicCredentials } = await import('@/lib/alatpay-config');
+        const resolvedAlat = resolveAlatpayPublicCredentials(targetBusinessId, publicKey);
+        targetBusinessId = resolvedAlat.businessId;
+        publicKey = resolvedAlat.apiKey;
 
         let checkoutUrl = `/finance/checkout/simulate?gateway=alatpay&reference=${txReference}&amount=${totalAmount}&firstName=${encodeURIComponent(payerFirstName)}&lastName=${encodeURIComponent(payerLastName)}&email=${encodeURIComponent(payerEmail)}&phone=${encodeURIComponent(payerPhone)}&description=${encodeURIComponent(description)}&session=${encodeURIComponent(sessionStr)}`;
         if (targetBusinessId) checkoutUrl += `&businessId=${targetBusinessId}`;
@@ -1015,10 +1016,11 @@ export class SplitPaymentEngine {
 
         const remaining = billTotal - totalAllocated;
         if (remaining > 0.01) {
+            const { ALATPAY_PUBLIC_ACCOUNTS } = await import('@/lib/alatpay-config');
             const mainAcctName = settings['main_school_account_name'] || "Main School Account";
             const mainBankCode = settings['main_school_bank_code'] || "011";
             const mainAcctNum = settings['main_school_account_number'] || "0123456789";
-            const mainSubCode = settings[`main_school_${activeGateway}_subaccount`] || undefined;
+            const mainSubCode = settings[`main_school_${activeGateway}_subaccount`] || ALATPAY_PUBLIC_ACCOUNTS.STUDIO_1.businessId;
 
             splits.push({
                 amount: Number(remaining.toFixed(2)),
@@ -1157,11 +1159,12 @@ export class SplitPaymentEngine {
             }
         }
         if (splits.length === 0) {
-            // Fallback single main account split (parity with checkoutAdmissionForm remaining logic)
+            // Fallback single split routed to FSS TECH STUDIO 1 (Admission/Acceptance designated ALATPay account)
+            const { ALATPAY_PUBLIC_ACCOUNTS } = await import('@/lib/alatpay-config');
             const mainAcctName = settings['main_school_account_name'] || "Main School Account";
             const mainBankCode = settings['main_school_bank_code'] || "011";
             const mainAcctNum = settings['main_school_account_number'] || "0123456789";
-            const mainSubCode = settings[`main_school_${activeGateway}_subaccount`] || undefined;
+            const mainSubCode = settings[`main_school_${activeGateway}_subaccount`] || ALATPAY_PUBLIC_ACCOUNTS.STUDIO_1.businessId;
             splits.push({ amount: Number(billTotal.toFixed(2)), accountName: mainAcctName, bankCode: mainBankCode, accountNumber: mainAcctNum, subaccountCode: mainSubCode, isDeveloperAccount: false });
         }
 

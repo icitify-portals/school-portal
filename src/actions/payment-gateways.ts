@@ -67,9 +67,9 @@ export async function initiatePayment(gatewayOrRef: string, amount: number, refO
         if (!def) return { error: `Unknown payment gateway: "${gateway}"` };
 
         const publicKey = process.env[`${def.envPrefix}_PUBLIC_KEY`] || 
-            (normalizedGateway === 'alatpay' ? (process.env.NEXT_PUBLIC_ALATPAY_API_KEY_MAIN || process.env.NEXT_PUBLIC_ALATPAY_API_KEY_CERT || process.env.NEXT_PUBLIC_ALATPAY_API_KEY_1) : undefined);
+            (normalizedGateway === 'alatpay' ? (process.env.NEXT_PUBLIC_ALATPAY_API_KEY_MAIN || "73e09be1fb0f4f05a3b8207a068304d6") : undefined);
         const secretKey = process.env[`${def.envPrefix}_SECRET_KEY`] || 
-            (normalizedGateway === 'alatpay' ? (process.env.ALATPAY_SECRET_KEY_MAIN || process.env.ALATPAY_SECRET_KEY_CERT || process.env.ALATPAY_SECRET_KEY_1) : undefined);
+            (normalizedGateway === 'alatpay' ? (process.env.ALATPAY_SECRET_KEY_MAIN || "9d1291db25c14a2ebf98a26eb77504cc") : undefined);
 
         if (!publicKey || !secretKey) {
             return { error: `${def.name} is not configured. Add ${def.envPrefix}_PUBLIC_KEY and ${def.envPrefix}_SECRET_KEY to .env` };
@@ -181,10 +181,12 @@ export async function initiatePayment(gatewayOrRef: string, amount: number, refO
                 return { error: data.message || data.status || "Remita initialization failed" };
             }
         } else if (normalizedGateway === 'alatpay') {
-            // Return a simulated checkout URL that handles ALATPay inline JS
+            // Return a simulated checkout URL that handles ALATPay inline JS with properly matched Business ID + Public Key
+            const { resolveAlatpayPublicCredentials } = await import('@/lib/alatpay-config');
+            const resolvedAlat = resolveAlatpayPublicCredentials(targetBusinessId, targetPublicKey);
             paymentUrl = `/finance/checkout/simulate?gateway=alatpay&reference=${reference}&amount=${amount}&firstName=${encodeURIComponent(firstName || 'Student')}&lastName=${encodeURIComponent(lastName || 'Payer')}&email=${encodeURIComponent(email)}&phone=${encodeURIComponent(phone || '')}&description=${encodeURIComponent(description || '')}`;
-            if (targetBusinessId) paymentUrl += `&businessId=${encodeURIComponent(targetBusinessId)}`;
-            if (targetPublicKey) paymentUrl += `&publicKey=${encodeURIComponent(targetPublicKey)}`;
+            paymentUrl += `&businessId=${encodeURIComponent(resolvedAlat.businessId)}`;
+            paymentUrl += `&publicKey=${encodeURIComponent(resolvedAlat.apiKey)}`;
         } else {
             // OPay: infrastructure placeholder
             return { error: `${def.name} integration coming soon.` };
@@ -211,13 +213,8 @@ export async function verifyPayment(gateway: string, reference: string, rrr?: st
         let secretKey = targetSecretKey || dbSecretKey || process.env[`${def.envPrefix}_SECRET_KEY`] || process.env[`${def.envPrefix}_API_KEY`];
         
         if (!secretKey && gateway === 'alatpay') {
-            if (reference?.startsWith('ALUMNI-CERT-') || reference?.startsWith('ALUMNI-CONV-') || reference?.startsWith('ALUMNI-GOWN-') || reference?.startsWith('CERT-')) {
-                secretKey = process.env.ALATPAY_SECRET_KEY_CERT || process.env.ALATPAY_SECRET_KEY_MAIN;
-            } else if (reference?.startsWith('ALUMNI-INC-') || reference?.startsWith('INC-')) {
-                secretKey = process.env.ALATPAY_SECRET_KEY_ICT || process.env.ALATPAY_SECRET_KEY_MAIN;
-            } else {
-                secretKey = process.env.ALATPAY_SECRET_KEY_MAIN;
-            }
+            const { getAlatpaySecretKeyByReference } = await import('@/lib/alatpay-server');
+            secretKey = getAlatpaySecretKeyByReference(reference);
         }
 
         if (!secretKey) return { error: `${def.name} not configured` };

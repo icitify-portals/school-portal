@@ -1481,6 +1481,7 @@ export async function confirmAcceptancePayment(applicationId: number, reference:
         let targetSecretKey: string | undefined = undefined;
 
         try {
+            const { getAlatpaySecretKeyByBusinessId, ALATPAY_SECRET_KEYS } = await import('@/lib/alatpay-server');
             const [feeItem] = await db.select().from(feeItems).where(like(feeItems.name, '%Acceptance%')).limit(1);
             if (feeItem && feeItem.settlementAccountId) {
                 const [gatewaySub] = await db.select().from(gatewaySubaccounts)
@@ -1489,9 +1490,12 @@ export async function confirmAcceptancePayment(applicationId: number, reference:
                         eq(gatewaySubaccounts.gatewayName, 'alatpay')
                     )).limit(1);
                 
-                if (gatewaySub && gatewaySub.secretKey) {
-                    targetSecretKey = gatewaySub.secretKey;
+                if (gatewaySub) {
+                    targetSecretKey = getAlatpaySecretKeyByBusinessId(gatewaySub.gatewaySubaccountCode) || gatewaySub.secretKey || undefined;
                 }
+            }
+            if (!targetSecretKey) {
+                targetSecretKey = ALATPAY_SECRET_KEYS.STUDIO_1;
             }
         } catch (e) {
             console.warn("Failed to resolve dynamic secret key for Acceptance Fee verification", e);

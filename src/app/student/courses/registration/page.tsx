@@ -659,7 +659,7 @@ export default function AdvancedCourseRegistrationPortal() {
                         reference={lateReference || `LATE_REG_${studentCtx.id}_${Date.now()}`}
                         description="Late Course Registration Fee"
                         targetBusinessId="181087d9-ec63-4efa-e9f3-08dddfe20b95"
-                        publicKey="84d105bdef7f420b887c442ff7092027"
+                        publicKey="ce7cb0ed0dca464fa0ac0bf12458e3f9"
                         onSuccess={async (res?: any) => {
                           const ref = res?.reference || res?.transactionReference || lateReference || `LATE_REG_${studentCtx.id}_${Date.now()}`;
                           const txId = res?.gatewayTransactionId || res?.transactionId || res?.id || "";
@@ -709,7 +709,7 @@ export default function AdvancedCourseRegistrationPortal() {
                         reference={printReference || `PRINT_${studentCtx.id}_${Date.now()}`}
                         description="Course Registration Print Fee"
                         targetBusinessId="181087d9-ec63-4efa-e9f3-08dddfe20b95"
-                        publicKey="84d105bdef7f420b887c442ff7092027"
+                        publicKey="ce7cb0ed0dca464fa0ac0bf12458e3f9"
                         onSuccess={handlePaymentSuccess}
                         onError={(err: any) => toast.error(typeof err === "string" ? err : err?.message || "Payment failed. Please try again.")}
                         onClose={() => setShowPayment(false)}
