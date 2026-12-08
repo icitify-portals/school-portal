@@ -53,7 +53,7 @@ const securityHeaders = [
   // Restrict browser feature access
   {
     key: 'Permissions-Policy',
-    value: 'camera=(), microphone=(self), geolocation=(), payment=(self), usb=()'
+    value: 'camera=(), microphone=(self), geolocation=(), payment=(self "https://web.alatpay.ng"), usb=()'
   },
 ];
 

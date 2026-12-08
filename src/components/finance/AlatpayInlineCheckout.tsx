@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
+import { AlertCircle, Loader2 } from "lucide-react";
 import { resolveAlatpayPublicCredentials } from "@/lib/alatpay-config";
 
 interface AlatpayInlineCheckoutProps {
@@ -37,6 +37,10 @@ export function AlatpayInlineCheckout({
     session,
 }: AlatpayInlineCheckoutProps) {
     const [isScriptLoaded, setIsScriptLoaded] = useState(false);
+    const [gatewayError, setGatewayError] = useState<string | null>(null);
+    const [isOpening, setIsOpening] = useState(false);
+    const hasAutoTriggeredRef = useRef(false);
+    const popupRef = useRef<any>(null);
 
     useEffect(() => {
         // Check if already loaded
@@ -91,11 +95,23 @@ export function AlatpayInlineCheckout({
     }
 
     const makePayment = () => {
+        if (!Number.isFinite(amount) || amount <= 0) {
+            setGatewayError("Invalid payment amount. Please reload and try again.");
+            return;
+        }
+
         // @ts-ignore
         if (typeof window !== "undefined" && window.Alatpay) {
+            setGatewayError(null);
+            setIsOpening(true);
             try {
+                // Close any previously open instance before starting a fresh one
+                try {
+                    popupRef.current?.close?.();
+                } catch {}
+
                 // @ts-ignore
-                let popup = window.Alatpay.setup({
+                const popup = window.Alatpay.setup({
                     apiKey,
                     businessId,
                     email,
@@ -107,9 +123,22 @@ export function AlatpayInlineCheckout({
                     metadata: JSON.stringify({
                         payment_purpose: description || "School Portal Payment",
                         session: session || "2025/2026",
-                        user_email: email
+                        user_email: email,
+                        reference,
                     }),
+                    // ALATPay v2.0.1 defaults to a 4.5s handshake timeout and falls back to
+                    // top-level redirect to web.alatpay.ng/embed (which fails with
+                    // "Setup configuration not found. This page cannot be used directly.").
+                    // Keep checkout in the iframe with a generous timeout for mobile networks
+                    // and disable broken popup/redirect fallbacks so users can cleanly retry.
+                    fallback: {
+                        handshakeTimeoutMs: 30000,
+                        enablePopup: false,
+                        enableRedirect: false,
+                        forceTransport: "iframe",
+                    },
                     onTransaction: function (response: any) {
+                        setIsOpening(false);
                         console.log("ALATPay onTransaction response:", JSON.stringify(response));
                         if (response.status === true || response.message === "Approved" || response.status === "Approved") {
                             toast.success("Payment received. Verifying with gateway...");
@@ -118,15 +147,36 @@ export function AlatpayInlineCheckout({
                             onError?.(response);
                         }
                     },
+                    onError: function (err: any) {
+                        setIsOpening(false);
+                        const rawMsg = typeof err === "string" ? err : err?.message || "Failed to connect to ALATPay.";
+                        console.error("ALATPay Checkout Error:", err);
+                        const friendlyMsg = rawMsg.toLowerCase().includes("redirect fallback")
+                            ? "ALATPay took too long to respond on your network. Please tap the Pay button below to try again."
+                            : rawMsg;
+                        setGatewayError(friendlyMsg);
+                        toast.error(friendlyMsg);
+                    },
                     onClose: function () {
+                        setIsOpening(false);
                         onClose();
                     },
                 });
 
-                popup.show();
+                popupRef.current = popup;
+                Promise.resolve(popup.show()).catch((err: any) => {
+                    setIsOpening(false);
+                    const msg = typeof err === "string" ? err : err?.message || "Failed to open ALATPay checkout. Please try again.";
+                    console.error("ALATPay show() Error:", err);
+                    setGatewayError(msg);
+                    toast.error(msg);
+                });
             } catch (err: any) {
+                setIsOpening(false);
+                const msg = err?.message || "Failed to initialize payment gateway. Please check configuration.";
                 console.error("ALATPay Error:", err);
-                toast.error(err?.message || "Failed to initialize payment gateway. Please check configuration.");
+                setGatewayError(msg);
+                toast.error(msg);
                 onError?.(err);
             }
         } else {
@@ -137,37 +187,57 @@ export function AlatpayInlineCheckout({
     };
 
     useEffect(() => {
-        if (isScriptLoaded) {
+        if (isScriptLoaded && Number.isFinite(amount) && amount > 0 && !hasAutoTriggeredRef.current) {
+            hasAutoTriggeredRef.current = true;
             // Auto-trigger payment modal to save an extra click
             makePayment();
         }
-    }, [isScriptLoaded]);
+    }, [isScriptLoaded, amount]);
+
+    useEffect(() => {
+        return () => {
+            try {
+                popupRef.current?.close?.();
+            } catch {}
+        };
+    }, []);
 
     return (
         <div className="fixed inset-0 z-[99999] bg-slate-900/80 backdrop-blur-md flex items-center justify-center p-4">
             <div className="bg-white rounded-3xl p-8 max-w-sm w-full shadow-2xl flex flex-col items-center text-center space-y-6">
-                <div className="w-16 h-16 bg-rose-100 rounded-full flex items-center justify-center text-rose-600">
-                    <Loader2 className="w-8 h-8 animate-spin" />
+                <div className={`w-16 h-16 rounded-full flex items-center justify-center ${gatewayError ? "bg-amber-100 text-amber-600" : "bg-rose-100 text-rose-600"}`}>
+                    {gatewayError ? <AlertCircle className="w-8 h-8" /> : <Loader2 className="w-8 h-8 animate-spin" />}
                 </div>
                 <div>
-                    <h3 className="text-xl font-black text-slate-900">Connecting to ALATPay</h3>
-                    <p className="text-sm text-slate-500 mt-2 font-medium">Please complete your payment of ₦{amount.toLocaleString()} in the secure ALATPay window.</p>
+                    <h3 className="text-xl font-black text-slate-900">
+                        {gatewayError ? "ALATPay Connection Delayed" : "Connecting to ALATPay"}
+                    </h3>
+                    <p className="text-sm text-slate-500 mt-2 font-medium">
+                        {gatewayError || `Please complete your payment of ₦${amount.toLocaleString()} in the secure ALATPay window.`}
+                    </p>
                 </div>
                 
                 <button
                     onClick={makePayment}
-                    disabled={!isScriptLoaded}
+                    disabled={!isScriptLoaded || isOpening}
                     className={`w-full py-4 rounded-xl font-black text-lg transition-all shadow-xl flex items-center justify-center gap-2 ${
-                        isScriptLoaded 
+                        isScriptLoaded && !isOpening
                         ? "bg-[#8A2132] hover:bg-[#6c1a27] text-white shadow-[#8A2132]/30" 
                         : "bg-slate-200 text-slate-400 cursor-not-allowed shadow-none"
                     }`}
                 >
                     {isScriptLoaded ? (
-                        <>
-                            <span className="font-extrabold tracking-widest text-white mr-1">ALATPay</span>
-                            Pay ₦{amount.toLocaleString()}
-                        </>
+                        isOpening ? (
+                            <>
+                                <Loader2 className="w-5 h-5 animate-spin" />
+                                Opening ALATPay...
+                            </>
+                        ) : (
+                            <>
+                                <span className="font-extrabold tracking-widest text-white mr-1">ALATPay</span>
+                                {gatewayError ? "Retry" : "Pay"} ₦{amount.toLocaleString()}
+                            </>
+                        )
                     ) : (
                         <>
                             <Loader2 className="w-5 h-5 animate-spin" />

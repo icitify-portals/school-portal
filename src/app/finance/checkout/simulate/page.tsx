@@ -37,14 +37,18 @@ function CheckoutSimulatorContent() {
     const description = searchParams.get("description") || "";
     const sessionParam = searchParams.get("session") || "2025/2026";
 
-    const [amount, setAmount] = useState<number>(0);
+    const parsedAmount = Number.parseFloat(amountStr);
+    const initialAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 0;
+
+    const [amount, setAmount] = useState<number>(initialAmount);
     const [loading, setLoading] = useState(false);
     const [status, setStatus] = useState<'idle' | 'success' | 'failed'>('idle');
     const [statusMessage, setStatusMessage] = useState("");
     const [billId, setBillId] = useState<number | undefined>(undefined);
 
     useEffect(() => {
-        setAmount(parseFloat(amountStr));
+        const nextAmount = Number.parseFloat(amountStr);
+        setAmount(Number.isFinite(nextAmount) && nextAmount > 0 ? nextAmount : 0);
         
         // Mock parsing billId from reference (often encoded, e.g. TX-SPL-17181829 or let's try to extract if we can)
         // In our server actions we have billId passed or can resolve it.
@@ -309,7 +313,7 @@ function CheckoutSimulatorContent() {
                                 </div>
                             )}
 
-                            {gateway === 'alatpay' && (
+                            {gateway === 'alatpay' && amount > 0 && (
                                 <div className="mt-8 relative z-10">
                                     <AlatpayInlineCheckout 
                                         reference={reference}
@@ -326,7 +330,7 @@ function CheckoutSimulatorContent() {
                                         onClose={() => setStatus('idle')}
                                         onError={(e) => {
                                             setStatus('failed');
-                                            setStatusMessage(e?.message || "ALATPay checkout failed");
+                                            setStatusMessage(typeof e === 'string' ? e : e?.message || "ALATPay checkout failed");
                                         }}
                                     />
                                 </div>
