@@ -70,6 +70,21 @@ const nextConfig = {
         headers: securityHeaders,
       },
       {
+        // Service worker must NEVER be cached so returning mobile clients immediately
+        // drop legacy cache-first workers instead of serving stale payment bundles.
+        source: '/sw.js',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
+          },
+          {
+            key: 'Service-Worker-Allowed',
+            value: '/',
+          },
+        ],
+      },
+      {
         // Prevent browsers from caching HTML pages so server action IDs
         // are always fresh after redeployments. This avoids the
         // "Failed to find Server Action" error on clients with stale pages.

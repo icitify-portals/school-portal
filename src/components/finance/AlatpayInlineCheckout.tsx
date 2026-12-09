@@ -43,6 +43,24 @@ export function AlatpayInlineCheckout({
     const popupRef = useRef<any>(null);
 
     useEffect(() => {
+        // Ensure no legacy service worker cache interferes with ALATPay SDK or checkout
+        if (typeof window !== "undefined") {
+            if ("caches" in window) {
+                caches.keys().then((keys) => {
+                    keys.forEach((k) => {
+                        if (k.startsWith("fss-")) {
+                            caches.delete(k).catch(() => {});
+                        }
+                    });
+                }).catch(() => {});
+            }
+            if ("serviceWorker" in navigator) {
+                navigator.serviceWorker.getRegistrations().then((regs) => {
+                    regs.forEach((reg) => reg.update().catch(() => {}));
+                }).catch(() => {});
+            }
+        }
+
         // Check if already loaded
         // @ts-ignore
         if (typeof window !== "undefined" && window.Alatpay) {

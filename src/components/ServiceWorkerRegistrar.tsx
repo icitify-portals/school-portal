@@ -10,7 +10,34 @@ export function ServiceWorkerRegistrar() {
 
     useEffect(() => {
         // Register service worker
+        let handleControllerChange: (() => void) | null = null;
         if ("serviceWorker" in navigator) {
+            const hadController = Boolean(navigator.serviceWorker.controller);
+            handleControllerChange = () => {
+                // Reload once when an outdated SW (e.g. legacy fss-v1) is replaced so the
+                // active tab immediately gets fresh checkout/payment bundles.
+                if (!hadController) return;
+                try {
+                    const key = "sw-reloaded-v3";
+                    if (!sessionStorage.getItem(key)) {
+                        sessionStorage.setItem(key, "1");
+                        window.location.reload();
+                    }
+                } catch {}
+            };
+            navigator.serviceWorker.addEventListener("controllerchange", handleControllerChange);
+
+            // Proactively delete any legacy fss-v1/fss-v2 caches from window context too
+            if ("caches" in window) {
+                caches.keys().then((keys) => {
+                    keys.forEach((k) => {
+                        if (k.startsWith("fss-")) {
+                            caches.delete(k).catch(() => {});
+                        }
+                    });
+                }).catch(() => {});
+            }
+
             navigator.serviceWorker
                 .register("/sw.js", { updateViaCache: "none" })
                 .then((reg) => {
@@ -36,7 +63,12 @@ export function ServiceWorkerRegistrar() {
         };
 
         window.addEventListener("beforeinstallprompt", handleBeforeInstall);
-        return () => window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+        return () => {
+            window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+            if (handleControllerChange && "serviceWorker" in navigator) {
+                navigator.serviceWorker.removeEventListener("controllerchange", handleControllerChange);
+            }
+        };
     }, []);
 
     const handleInstall = async () => {
