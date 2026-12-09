@@ -12,9 +12,12 @@ export function ServiceWorkerRegistrar() {
         // Register service worker
         if ("serviceWorker" in navigator) {
             navigator.serviceWorker
-                .register("/sw.js")
+                .register("/sw.js", { updateViaCache: "none" })
                 .then((reg) => {
                     console.log("SW registered:", reg.scope);
+                    // Force an update check so clients stuck on an old cache-first
+                    // worker (which served stale payment bundles) pick up the fix.
+                    reg.update().catch(() => {});
                 })
                 .catch((err) => {
                     console.warn("SW registration failed:", err);
