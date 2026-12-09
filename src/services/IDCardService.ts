@@ -40,6 +40,39 @@ export class IDCardService {
     }
 
     /**
+     * Idempotently ensure an active student has an ID card queued for ICT printing.
+     */
+    static async ensureStudentIDCard(userId: number) {
+        try {
+            const existing = await this.getActiveCard(userId);
+            if (existing) {
+                return { success: true, alreadyExists: true, issueId: existing.issueId };
+            }
+
+            const issueId = `ID-${Date.now()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+            const verificationCode = uuidv4();
+            const expiresAt = new Date();
+            expiresAt.setFullYear(expiresAt.getFullYear() + 4);
+
+            await db.insert(idCards).values({
+                userId,
+                userType: 'student',
+                cardType: 'physical_print',
+                issueId,
+                verificationCode,
+                expiresAt,
+                status: 'active',
+                printStatus: 'pending',
+            });
+
+            return { success: true, alreadyExists: false, issueId, verificationCode };
+        } catch (error) {
+            console.error("Ensure Student ID Card error:", error);
+            return { success: false, error: "System failed to ensure student ID card" };
+        }
+    }
+
+    /**
      * Get active ID card for a user
      */
     static async getActiveCard(userId: number) {

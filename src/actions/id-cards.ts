@@ -5,10 +5,11 @@ import { IDCardService } from "@/services/IDCardService";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db/db";
 import {
-    students, programmes, departments,
+    students, users, programmes, departments,
     admissionApplicationsV2, admissionFormTemplates, idCards,
 } from "@/db/schema";
 import { eq, and, or, like, isNotNull, isNull, desc, asc, sql, count } from "drizzle-orm";
+import { viewableAssetUrl } from "@/lib/assets";
 
 const ADMIN_ROLES = ['admin', 'superadmin', 'icitify_dev', 'dvc', 'registrar', 'admission_officer', 'ict_manager', 'ictmanager'];
 
@@ -135,6 +136,7 @@ export async function getIdCardStudents(options?: {
 
         const conditions: any[] = [
             eq(students.status, 'active'),
+            isNull(students.deletedAt),
         ];
 
         if (options?.search) {
@@ -143,6 +145,8 @@ export async function getIdCardStudents(options?: {
                 or(
                     like(students.firstName, s),
                     like(students.lastName, s),
+                    like(students.otherNames, s),
+                    like(users.name, s),
                     like(students.matricNumber, s),
                     like(students.admissionNumber, s),
                 )
@@ -166,6 +170,7 @@ export async function getIdCardStudents(options?: {
         const [totalRow] = await db
             .select({ value: count() })
             .from(students)
+            .leftJoin(users, eq(students.userId, users.id))
             .where(whereClause);
         const total = totalRow.value;
 
@@ -190,6 +195,7 @@ export async function getIdCardStudents(options?: {
                 formNumber: admissionApplicationsV2.formNumber,
             })
             .from(students)
+            .leftJoin(users, eq(students.userId, users.id))
             .leftJoin(programmes, eq(students.programmeId, programmes.id))
             .leftJoin(departments, eq(students.deptId, departments.id))
             .leftJoin(admissionApplicationsV2, eq(admissionApplicationsV2.studentId, students.id))
@@ -207,19 +213,22 @@ export async function getIdCardStudents(options?: {
                         : s.applicationData || {};
                 } catch {}
 
-                const signature = s.signatureUrl || formData.signature
+                const rawSignature = s.signatureUrl || formData.signature
                     || formData["Signature"]
                     || formData["Applicant Signature"]
                     || formData["Student Signature"]
                     || null;
 
-                const photo = s.imageUrl
+                const rawPhoto = s.imageUrl
                     || s.applicantPhoto
                     || formData["Passport Photograph"]
                     || formData["Passport Photo"]
                     || formData["Passport"]
                     || formData["Photo"]
                     || null;
+
+                const signature = rawSignature ? (viewableAssetUrl(rawSignature) || rawSignature) : null;
+                const photo = rawPhoto ? (viewableAssetUrl(rawPhoto) || rawPhoto) : null;
 
                 return {
                     id: s.id,

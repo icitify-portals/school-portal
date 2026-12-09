@@ -2448,6 +2448,15 @@ export async function assignMatricOnAdmissionOffer(applicationId: number) {
                 .where(and(eq(users.id, userId), eq(users.role, 'applicant')));
         }
 
+        if (userId) {
+            try {
+                const { IDCardService } = await import("@/services/IDCardService");
+                await IDCardService.ensureStudentIDCard(userId);
+            } catch (e) {
+                console.warn("[admission_v2] Failed to auto-queue ID card:", e);
+            }
+        }
+
         const updatedNotes = isUnlocked
             ? `Admission accepted and finalized. Matric Number: ${matricNumber}`
             : (application.admissionNotes && !application.admissionNotes.includes('Matric Number:')
@@ -2727,6 +2736,15 @@ export async function ensureStudentOnboardingOnAcceptance(applicationId: number)
                 updatedAt: new Date()
             })
             .where(eq(admissionApplicationsV2.id, applicationId));
+
+        if (userId) {
+            try {
+                const { IDCardService } = await import("@/services/IDCardService");
+                await IDCardService.ensureStudentIDCard(userId);
+            } catch (e) {
+                console.warn("[admission_v2] Failed to auto-queue ID card:", e);
+            }
+        }
 
         safeRevalidatePath(`/admission/status/${applicationId}`);
         safeRevalidatePath(`/admin/admission/v2/${applicationId}`);
@@ -3073,6 +3091,15 @@ export async function finalizeStudentAdmission(applicationId: number) {
             await db.update(users)
                 .set({ role: 'student', status: 'active', imageUrl: pendingRolePromotion.imageUrl })
                 .where(eq(users.id, pendingRolePromotion.userId));
+        }
+
+        if (userId) {
+            try {
+                const { IDCardService } = await import("@/services/IDCardService");
+                await IDCardService.ensureStudentIDCard(userId);
+            } catch (e) {
+                console.warn("[admission_v2] Failed to auto-queue ID card:", e);
+            }
         }
 
         // 3. Update Application Status

@@ -540,6 +540,7 @@ export async function getStudentsWithoutCards(filters?: {
         await ensureICTManager();
         let where: any = and(
             sql`${students.deletedAt} IS NULL`,
+            eq(students.status, "active"),
             sql`NOT EXISTS (SELECT 1 FROM id_cards ic WHERE ic.user_id = ${students.userId} AND ic.status = 'active')`
         );
         if (filters?.departmentId && String(filters.departmentId) !== "all") {
@@ -698,6 +699,7 @@ export async function processAcceptancePaidFreshmenIDCards() {
         .innerJoin(users, eq(students.userId, users.id))
         .where(and(
             sql`${students.deletedAt} IS NULL`,
+            eq(students.status, "active"),
             sql`NOT EXISTS (SELECT 1 FROM id_cards ic WHERE ic.user_id = ${students.userId} AND ic.status = 'active')`,
             sql`(
                 ${students.currentLevel} IN (1, 100, 300, 3)
