@@ -128,20 +128,25 @@ export function AlatpayInlineCheckout({
                     popupRef.current?.close?.();
                 } catch {}
 
+                const cleanFirstName = firstName?.trim() || "Applicant";
+                const cleanLastName = lastName?.trim() || cleanFirstName;
+                const cleanEmail = email?.trim() || "applicant@fssibadan.edu.ng";
+                const cleanPhone = phone && phone.trim() !== "" ? phone.trim() : "08012345678";
+
                 // @ts-ignore
                 const popup = window.Alatpay.setup({
                     apiKey,
                     businessId,
-                    email,
+                    email: cleanEmail,
                     amount,
                     currency: "NGN",
-                    firstName,
-                    lastName,
-                    phone: phone && phone.trim() !== "" ? phone : "08012345678",
+                    firstName: cleanFirstName,
+                    lastName: cleanLastName,
+                    phone: cleanPhone,
                     metadata: JSON.stringify({
                         payment_purpose: description || "School Portal Payment",
                         session: session || "2025/2026",
-                        user_email: email,
+                        user_email: cleanEmail,
                         reference,
                     }),
                     // ALATPay v2.0.1 defaults to a 4.5s handshake timeout and falls back to
@@ -158,7 +163,13 @@ export function AlatpayInlineCheckout({
                     onTransaction: function (response: any) {
                         setIsOpening(false);
                         console.log("ALATPay onTransaction response:", JSON.stringify(response));
-                        if (response.status === true || response.message === "Approved" || response.status === "Approved") {
+                        const statusStr = String(response?.status ?? "").toLowerCase();
+                        const messageStr = String(response?.message ?? "").toLowerCase();
+                        const isApproved =
+                            response?.status === true ||
+                            ["approved", "successful", "success", "completed"].includes(statusStr) ||
+                            ["approved", "successful", "success", "completed"].includes(messageStr);
+                        if (isApproved) {
                             toast.success("Payment received. Verifying with gateway...");
                             onSuccess(response);
                         } else {

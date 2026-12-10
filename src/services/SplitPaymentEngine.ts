@@ -432,9 +432,11 @@ export class AlatpayAdapter implements PaymentGatewayAdapter {
         }
 
         // Extract payer name from meta to include in the ALATPay checkout URL
-        const payerFirstName = meta?.payerName ? (meta.payerName as string).split(' ')[0] : (meta?.payerFirstName as string || 'Student');
-        const payerLastName = meta?.payerName ? (meta.payerName as string).split(' ').slice(1).join(' ') || payerFirstName : (meta?.payerLastName as string || 'Payer');
-        const payerPhone = meta?.payerPhone || meta?.phone || '';
+        const rawPayerName = typeof meta?.payerName === 'string' ? meta.payerName.trim() : '';
+        const nameParts = rawPayerName ? rawPayerName.split(/\s+/) : [];
+        const payerFirstName = (nameParts[0] || (typeof meta?.payerFirstName === 'string' ? meta.payerFirstName.trim() : '') || 'Student');
+        const payerLastName = (nameParts.slice(1).join(' ') || (typeof meta?.payerLastName === 'string' ? meta.payerLastName.trim() : '') || payerFirstName || 'Payer');
+        const payerPhone = (typeof meta?.payerPhone === 'string' ? meta.payerPhone.trim() : '') || (typeof meta?.phone === 'string' ? meta.phone.trim() : '');
         const description = meta?.description || 'School Portal Payment';
 
         let sessionStr = meta?.session;
@@ -452,13 +454,15 @@ export class AlatpayAdapter implements PaymentGatewayAdapter {
 
         // Resolve matched Business ID + rotated Public Key (protects against stale/expired DB keys and prevents MAIN key mismatches)
         const { resolveAlatpayPublicCredentials } = await import('@/lib/alatpay-config');
-        const resolvedAlat = resolveAlatpayPublicCredentials(targetBusinessId, publicKey);
+        const fallbackBusinessId = typeof meta?.defaultBusinessId === 'string' ? meta.defaultBusinessId : undefined;
+        const resolvedAlat = resolveAlatpayPublicCredentials(targetBusinessId || fallbackBusinessId, publicKey);
         targetBusinessId = resolvedAlat.businessId;
         publicKey = resolvedAlat.apiKey;
 
         let checkoutUrl = `/finance/checkout/simulate?gateway=alatpay&reference=${txReference}&amount=${totalAmount}&firstName=${encodeURIComponent(payerFirstName)}&lastName=${encodeURIComponent(payerLastName)}&email=${encodeURIComponent(payerEmail)}&phone=${encodeURIComponent(payerPhone)}&description=${encodeURIComponent(description)}&session=${encodeURIComponent(sessionStr)}`;
         if (targetBusinessId) checkoutUrl += `&businessId=${targetBusinessId}`;
         if (publicKey) checkoutUrl += `&publicKey=${publicKey}`;
+        if (meta?.applicationId) checkoutUrl += `&applicationId=${encodeURIComponent(String(meta.applicationId))}`;
 
         return {
             success: true,
@@ -976,6 +980,7 @@ export class SplitPaymentEngine {
         }
         // --- END WALLET DEDUCTION LOGIC ---
 
+        const { ALATPAY_PUBLIC_ACCOUNTS, getAlatpayBusinessIdByAccountName } = await import('@/lib/alatpay-config');
         let splits: SplitItem[] = [];
         let totalAllocated = 0;
 
@@ -997,7 +1002,8 @@ export class SplitPaymentEngine {
                                 eq(gatewaySubaccounts.gatewayName, activeGateway as 'paystack' | 'flutterwave' | 'remita')
                             )
                         });
-                        subaccountCode = sub?.gatewaySubaccountCode;
+                        subaccountCode = sub?.gatewaySubaccountCode
+                            || (activeGateway === 'alatpay' ? (getAlatpayBusinessIdByAccountName(account.accountName) || ALATPAY_PUBLIC_ACCOUNTS.STUDIO_1.businessId) : undefined);
                     }
 
                     splits.push({
@@ -1016,11 +1022,12 @@ export class SplitPaymentEngine {
 
         const remaining = billTotal - totalAllocated;
         if (remaining > 0.01) {
-            const { ALATPAY_PUBLIC_ACCOUNTS } = await import('@/lib/alatpay-config');
-            const mainAcctName = settings['main_school_account_name'] || "Main School Account";
+            const mainAcctName = settings['main_school_account_name'] || "FSS TECH STUDIO 1";
             const mainBankCode = settings['main_school_bank_code'] || "011";
             const mainAcctNum = settings['main_school_account_number'] || "0123456789";
-            const mainSubCode = settings[`main_school_${activeGateway}_subaccount`] || ALATPAY_PUBLIC_ACCOUNTS.STUDIO_1.businessId;
+            const mainSubCode = activeGateway === 'alatpay'
+                ? ALATPAY_PUBLIC_ACCOUNTS.STUDIO_1.businessId
+                : (settings[`main_school_${activeGateway}_subaccount`] || undefined);
 
             splits.push({
                 amount: Number(remaining.toFixed(2)),
@@ -1086,7 +1093,9 @@ export class SplitPaymentEngine {
                 payerFirstName: applicantUser?.firstName || "",
                 payerLastName: applicantUser?.surname || "",
                 payerPhone: applicantPhone || applicantUser?.phone || "",
-                description: structure.name 
+                description: structure.name,
+                defaultBusinessId: ALATPAY_PUBLIC_ACCOUNTS.STUDIO_1.businessId,
+                applicationId
             }
         );
         
@@ -1139,6 +1148,7 @@ export class SplitPaymentEngine {
         }
 
         // Build splits from feeItems like checkoutAdmissionForm (use Acceptance-related feeItems if configured, else main account)
+        const { ALATPAY_PUBLIC_ACCOUNTS, getAlatpayBusinessIdByAccountName } = await import('@/lib/alatpay-config');
         let splits: SplitItem[] = [];
         let totalAllocated = 0;
         // Try to find Acceptance feeItems via feeStructureItems if a structure exists for this template, else fallback to single main split
@@ -1151,7 +1161,9 @@ export class SplitPaymentEngine {
                     if (account && account.isActive) {
                         let subaccountCode: string | undefined;
                         const sub = await db.query.gatewaySubaccounts.findFirst({ where: and(eq(gatewaySubaccounts.settlementAccountId, account.id), eq(gatewaySubaccounts.gatewayName, activeGateway as any)) });
-                        subaccountCode = sub?.gatewaySubaccountCode;
+                        subaccountCode = sub?.gatewaySubaccountCode
+                            || getAlatpayBusinessIdByAccountName(account.accountName)
+                            || ALATPAY_PUBLIC_ACCOUNTS.STUDIO_1.businessId;
                         splits.push({ amount: Number(amt.toFixed(2)), accountName: account.accountName, bankCode: account.bankCode, accountNumber: account.accountNumber, subaccountCode, isDeveloperAccount: (feeItem as any).name.toLowerCase().includes('developer') });
                         totalAllocated += amt;
                     }
@@ -1160,11 +1172,10 @@ export class SplitPaymentEngine {
         }
         if (splits.length === 0) {
             // Fallback single split routed to FSS TECH STUDIO 1 (Admission/Acceptance designated ALATPay account)
-            const { ALATPAY_PUBLIC_ACCOUNTS } = await import('@/lib/alatpay-config');
-            const mainAcctName = settings['main_school_account_name'] || "Main School Account";
+            const mainAcctName = settings['main_school_account_name'] || "FSS TECH STUDIO 1";
             const mainBankCode = settings['main_school_bank_code'] || "011";
             const mainAcctNum = settings['main_school_account_number'] || "0123456789";
-            const mainSubCode = settings[`main_school_${activeGateway}_subaccount`] || ALATPAY_PUBLIC_ACCOUNTS.STUDIO_1.businessId;
+            const mainSubCode = ALATPAY_PUBLIC_ACCOUNTS.STUDIO_1.businessId;
             splits.push({ amount: Number(billTotal.toFixed(2)), accountName: mainAcctName, bankCode: mainBankCode, accountNumber: mainAcctNum, subaccountCode: mainSubCode, isDeveloperAccount: false });
         }
 
@@ -1200,7 +1211,15 @@ export class SplitPaymentEngine {
             txRef,
             splits,
             feeBearerRule,
-            { payerName: applicantName, payerFirstName: applicantUser?.firstName || "", payerLastName: applicantUser?.surname || "", payerPhone: applicantPhone || applicantUser?.phone || "", description: "Acceptance Fee Payment" }
+            {
+                payerName: applicantName,
+                payerFirstName: applicantUser?.firstName || "",
+                payerLastName: applicantUser?.surname || "",
+                payerPhone: applicantPhone || applicantUser?.phone || "",
+                description: "Acceptance Fee Payment",
+                defaultBusinessId: ALATPAY_PUBLIC_ACCOUNTS.STUDIO_1.businessId,
+                applicationId
+            }
         );
         return result;
     }
