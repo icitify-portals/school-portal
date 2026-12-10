@@ -4,8 +4,10 @@ import { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { ShieldCheck, User, Loader2, ArrowRight, BookOpen, Eye, EyeOff, Check, X } from "lucide-react";
+import { ShieldCheck, User, Loader2, ArrowRight, BookOpen, Eye, EyeOff, Check, X, Lock, Clock } from "lucide-react";
 import { getPublicFormTemplate, registerApplicant } from "@/actions/admission_v2";
+import { getAdmissionPortalStatus, type AdmissionPortalStatus } from "@/actions/registrar-admission";
+import { computeAdmissionFeeAndWindow } from "@/lib/admission-window";
 import { signIn, useSession } from "next-auth/react";
 import { toast } from "sonner";
 
@@ -60,6 +62,7 @@ export default function PublicAdmissionPage() {
     const { data: session } = useSession();
     
     const [template, setTemplate] = useState<any>(null);
+    const [portalStatus, setPortalStatus] = useState<AdmissionPortalStatus>({ isClosed: false, closedMessage: "" });
     const [loading, setLoading] = useState(true);
     const [submitting, setSubmitting] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
@@ -98,10 +101,14 @@ export default function PublicAdmissionPage() {
     const fetchTemplate = async () => {
         setLoading(true);
         try {
-            const data = await getPublicFormTemplate(slug);
+            const [data, status] = await Promise.all([
+                getPublicFormTemplate(slug),
+                getAdmissionPortalStatus(),
+            ]);
             if (data) {
                 setTemplate(data);
             }
+            setPortalStatus(status);
         } catch (error) {
             console.error("Failed to fetch template:", error);
         }
@@ -173,6 +180,35 @@ export default function PublicAdmissionPage() {
     if (loading) return <div className="min-h-screen bg-slate-950 flex justify-center items-center"><Loader2 className="w-10 h-10 animate-spin text-emerald-500" /></div>;
     if (session?.user) return null; // redirecting
     if (!template) return <div className="min-h-screen bg-slate-950 flex justify-center items-center font-black text-2xl italic uppercase text-slate-700">Form Not Found</div>;
+
+    const windowInfo = computeAdmissionFeeAndWindow(template, {
+        globalClosed: portalStatus.isClosed,
+        globalClosedMessage: portalStatus.closedMessage,
+    });
+
+    if (!windowInfo.isOpen) {
+        return (
+            <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center py-12 px-4">
+                <div className="max-w-lg w-full text-center space-y-6 bg-slate-900 border border-rose-500/30 rounded-[2rem] p-10 shadow-2xl">
+                    <div className="w-20 h-20 bg-rose-500/10 rounded-full flex items-center justify-center mx-auto border border-rose-500/30">
+                        <Lock className="w-9 h-9 text-rose-400" />
+                    </div>
+                    <h1 className="text-3xl font-black italic uppercase tracking-tight text-white">
+                        Applications Closed
+                    </h1>
+                    <p className="text-slate-300 font-semibold text-sm leading-relaxed">
+                        {windowInfo.closedReason || "Admission applications are currently closed."}
+                    </p>
+                    <Button
+                        onClick={() => router.push("/admission")}
+                        className="bg-slate-800 hover:bg-slate-700 text-white font-bold px-6 py-5 rounded-xl"
+                    >
+                        Back to Admission Portal
+                    </Button>
+                </div>
+            </div>
+        );
+    }
 
     // Show verification prompt after registration
     if (registeredEmail) {

@@ -3,8 +3,8 @@ import { db } from "@/db/db";
 import { admissionApplicationsV2, admissionFormTemplates } from "@/db/schema";
 import { eq, and, desc } from "drizzle-orm";
 import { NextResponse } from "next/server";
-import { redirect } from "next/navigation";
-import { generateFormNumber } from "@/lib/form-number";
+import { getAdmissionPortalStatus } from "@/actions/registrar-admission";
+import { computeAdmissionFeeAndWindow } from "@/lib/admission-window";
 
 export async function POST(req: Request) {
     try {
@@ -27,6 +27,8 @@ export async function POST(req: Request) {
             tId = templateId ? parseInt(templateId as string) : 0;
         }
 
+        const portalStatus = await getAdmissionPortalStatus();
+
         if (!tId) {
             // No template specified — pick the first active one
             const [firstTemplate] = await db.select({ id: admissionFormTemplates.id })
@@ -35,12 +37,15 @@ export async function POST(req: Request) {
                 .orderBy(desc(admissionFormTemplates.createdAt))
                 .limit(1);
             if (!firstTemplate) {
-                return new NextResponse("No active admission templates available", { status: 404 });
+                return new NextResponse(
+                    portalStatus.isClosed ? portalStatus.closedMessage : "No active admission templates available",
+                    { status: portalStatus.isClosed ? 403 : 404 }
+                );
             }
             tId = firstTemplate.id;
         }
 
-        // Check for any existing application for THIS specific template
+        // Check for any existing application for THIS specific template (allow resuming existing drafts/submissions)
         const existingApp = await db.query.admissionApplicationsV2.findFirst({
             where: and(
                 eq(admissionApplicationsV2.applicantId, applicantId),
@@ -50,6 +55,28 @@ export async function POST(req: Request) {
         });
         if (existingApp) {
             return NextResponse.json({ redirectUrl: `/applicant/application/${existingApp.id}` });
+        }
+
+        // Enforce portal closure and template window before creating a new application
+        const [template] = await db.select()
+            .from(admissionFormTemplates)
+            .where(eq(admissionFormTemplates.id, tId))
+            .limit(1);
+
+        if (!template) {
+            return new NextResponse("Admission form template not found", { status: 404 });
+        }
+
+        const windowInfo = computeAdmissionFeeAndWindow(template, {
+            globalClosed: portalStatus.isClosed,
+            globalClosedMessage: portalStatus.closedMessage,
+        });
+
+        if (!windowInfo.isOpen) {
+            return new NextResponse(
+                windowInfo.closedReason || "Admission applications are currently closed.",
+                { status: 403 }
+            );
         }
 
         // Create new application without form number (generated after full payment)

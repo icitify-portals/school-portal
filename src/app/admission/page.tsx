@@ -2,6 +2,8 @@
 
 import { useState, useEffect } from "react";
 import { getAdmissionTemplates } from "@/actions/admission_v2";
+import { getAdmissionPortalStatus, type AdmissionPortalStatus } from "@/actions/registrar-admission";
+import { computeAdmissionFeeAndWindow } from "@/lib/admission-window";
 import { 
     GraduationCap,
     ArrowRight, 
@@ -16,7 +18,8 @@ import {
     CreditCard,
     UserCheck,
     Mail,
-    Info
+    Info,
+    Lock
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -29,6 +32,7 @@ import { format } from "date-fns";
 export default function AdmissionLandingPage() {
     const router = useRouter();
     const [templates, setTemplates] = useState<any[]>([]);
+    const [portalStatus, setPortalStatus] = useState<AdmissionPortalStatus>({ isClosed: false, closedMessage: "" });
     const { data: session } = useSession();
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState("");
@@ -39,12 +43,17 @@ export default function AdmissionLandingPage() {
  
     const fetchTemplates = async () => {
         setLoading(true);
-        const tplList = await getAdmissionTemplates();
+        const [tplList, status] = await Promise.all([
+            getAdmissionTemplates(),
+            getAdmissionPortalStatus(),
+        ]);
         setTemplates(tplList || []);
+        setPortalStatus(status);
         setLoading(false);
     };
  
     const startApplication = () => {
+        if (portalStatus.isClosed) return;
         if (session?.user) {
             router.push("/applicant/new-application");
         } else if (templates.length > 0) {
@@ -151,14 +160,36 @@ export default function AdmissionLandingPage() {
                                     <span className="text-sm font-bold text-slate-300">NIN verification required</span>
                                 </div>
                                 <div className="md:ml-auto">
-                                    <button onClick={startApplication}
-                                        className="bg-emerald-600 hover:bg-emerald-500 text-white font-black py-4 px-8 rounded-xl uppercase text-[10px] tracking-widest transition-all shadow-lg shadow-emerald-500/10 hover:shadow-emerald-500/30 flex items-center gap-2">
-                                        {session?.user ? 'Go to My Applications' : 'Start Application'} <ArrowRight className="w-4 h-4" />
-                                    </button>
+                                    {portalStatus.isClosed ? (
+                                        <div className="bg-rose-600/20 border border-rose-500/40 text-rose-300 font-black py-3.5 px-6 rounded-xl uppercase text-[10px] tracking-widest flex items-center gap-2">
+                                            <Lock className="w-4 h-4" /> Admissions Closed
+                                        </div>
+                                    ) : (
+                                        <button onClick={startApplication}
+                                            className="bg-emerald-600 hover:bg-emerald-500 text-white font-black py-4 px-8 rounded-xl uppercase text-[10px] tracking-widest transition-all shadow-lg shadow-emerald-500/10 hover:shadow-emerald-500/30 flex items-center gap-2">
+                                            {session?.user ? 'Go to My Applications' : 'Start Application'} <ArrowRight className="w-4 h-4" />
+                                        </button>
+                                    )}
                                 </div>
                             </div>
                         </div>
                     </div>
+
+                    {portalStatus.isClosed && (
+                        <div className="bg-rose-950/60 border border-rose-500/40 rounded-[2rem] p-8 flex flex-col md:flex-row items-start md:items-center gap-5 shadow-xl">
+                            <div className="w-14 h-14 rounded-2xl bg-rose-500/20 border border-rose-500/30 flex items-center justify-center shrink-0">
+                                <Lock className="w-7 h-7 text-rose-400" />
+                            </div>
+                            <div className="space-y-1">
+                                <h3 className="text-xl font-black uppercase italic text-rose-200">
+                                    Admission Applications Closed
+                                </h3>
+                                <p className="text-sm font-semibold text-rose-200/80 leading-relaxed">
+                                    {portalStatus.closedMessage}
+                                </p>
+                            </div>
+                        </div>
+                    )}
 
                     {/* Programmes — directly below the guide */}
                     <div className="space-y-8 scroll-mt-20">
@@ -181,7 +212,7 @@ export default function AdmissionLandingPage() {
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
                             {filteredTemplates.length > 0 ? (
                                 filteredTemplates.map((template) => (
-                                    <AdmissionCard key={template.id} template={template} isLoggedIn={!!session?.user} />
+                                    <AdmissionCard key={template.id} template={template} isLoggedIn={!!session?.user} portalStatus={portalStatus} />
                                 ))
                             ) : (
                                 <div className="col-span-3 py-20 text-center bg-slate-900/40 rounded-[3rem] border border-slate-800/60">
@@ -223,9 +254,14 @@ function StepItem({ number, title, desc, icon, gradient }: { number: string; tit
     );
 }
 
-function AdmissionCard({ template, isLoggedIn }: { template: any; isLoggedIn: boolean }) {
+function AdmissionCard({ template, isLoggedIn, portalStatus }: { template: any; isLoggedIn: boolean; portalStatus: AdmissionPortalStatus }) {
     const levelColor = template.level === 'tertiary' ? 'from-emerald-600 to-emerald-700' : template.level === 'secondary' ? 'from-indigo-600 to-indigo-700' : 'from-amber-600 to-amber-700';
     const href = isLoggedIn ? "/applicant/new-application" : `/admission/${template.slug}`;
+    const windowInfo = computeAdmissionFeeAndWindow(template, {
+        globalClosed: portalStatus.isClosed,
+        globalClosedMessage: portalStatus.closedMessage,
+    });
+    const displayDeadline = windowInfo.isLate && template.lateEndDate ? template.lateEndDate : template.endDate;
     return (
         <Card className="group relative bg-slate-900/60 rounded-[3rem] shadow-xl hover:shadow-2xl border border-slate-800/60 transition-all duration-500 hover:-translate-y-4 overflow-hidden hover:border-emerald-500/20">
             <div className={`h-40 relative flex items-center justify-center bg-gradient-to-br ${levelColor} overflow-hidden`}>
@@ -237,6 +273,16 @@ function AdmissionCard({ template, isLoggedIn }: { template: any; isLoggedIn: bo
                 <div className={`absolute bottom-6 left-8 bg-white/20 backdrop-blur-md px-4 py-1.5 rounded-full text-[9px] font-black text-white uppercase tracking-widest shadow-lg`}>
                     {template.level}
                 </div>
+                {windowInfo.isLate && windowInfo.isOpen && (
+                    <div className="absolute top-5 right-6 bg-amber-500/90 text-slate-950 px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest shadow-lg">
+                        Late Application
+                    </div>
+                )}
+                {!windowInfo.isOpen && (
+                    <div className="absolute top-5 right-6 bg-rose-600/90 text-white px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest shadow-lg">
+                        Closed
+                    </div>
+                )}
             </div>
             
             <CardContent className="p-8 space-y-8 bg-slate-950">
@@ -251,21 +297,36 @@ function AdmissionCard({ template, isLoggedIn }: { template: any; isLoggedIn: bo
 
                 <div className="grid grid-cols-2 gap-4 p-4 bg-slate-900/40 rounded-2xl border border-slate-800/40">
                     <div className="space-y-1">
-                        <p className="text-[9px] font-black uppercase tracking-widest text-slate-500">Fee</p>
-                        <p className="text-sm font-black text-white">₦{parseFloat(template.applicationFee).toLocaleString()}</p>
+                        <p className="text-[9px] font-black uppercase tracking-widest text-slate-500">
+                            {windowInfo.isLate && windowInfo.lateFee > 0 ? "Fee (Incl. Late Fee)" : "Fee"}
+                        </p>
+                        <p className="text-sm font-black text-white">₦{windowInfo.effectiveFee.toLocaleString()}</p>
+                        {windowInfo.isLate && windowInfo.lateFee > 0 && (
+                            <p className="text-[10px] font-bold text-amber-400">
+                                ₦{windowInfo.baseFee.toLocaleString()} + ₦{windowInfo.lateFee.toLocaleString()} late
+                            </p>
+                        )}
                     </div>
                     <div className="space-y-1">
-                        <p className="text-[9px] font-black uppercase tracking-widest text-slate-500">Deadline</p>
-                        <p className="text-sm font-black text-white">{format(new Date(template.endDate), 'MMM dd, yyyy')}</p>
+                        <p className="text-[9px] font-black uppercase tracking-widest text-slate-500">
+                            {windowInfo.isLate ? "Late Deadline" : "Deadline"}
+                        </p>
+                        <p className="text-sm font-black text-white">{format(new Date(displayDeadline), 'MMM dd, yyyy')}</p>
                     </div>
                 </div>
 
-                <Link href={href}>
-                    <Button className="w-full bg-gradient-to-r from-emerald-600 to-emerald-500 text-white border-0 font-black py-7 rounded-2xl flex justify-between items-center px-8 hover:from-emerald-500 hover:to-emerald-400 transition-all uppercase text-[10px] tracking-widest shadow-xl shadow-emerald-500/10 hover:shadow-emerald-500/30 group/btn">
-                        Apply Now
-                        <ArrowRight className="w-4 h-4 group-hover/btn:translate-x-1 transition-transform" />
+                {windowInfo.isOpen ? (
+                    <Link href={href}>
+                        <Button className="w-full bg-gradient-to-r from-emerald-600 to-emerald-500 text-white border-0 font-black py-7 rounded-2xl flex justify-between items-center px-8 hover:from-emerald-500 hover:to-emerald-400 transition-all uppercase text-[10px] tracking-widest shadow-xl shadow-emerald-500/10 hover:shadow-emerald-500/30 group/btn">
+                            {windowInfo.isLate ? "Apply (Late Window)" : "Apply Now"}
+                            <ArrowRight className="w-4 h-4 group-hover/btn:translate-x-1 transition-transform" />
+                        </Button>
+                    </Link>
+                ) : (
+                    <Button disabled className="w-full bg-slate-800 text-slate-400 border border-slate-700 font-black py-7 rounded-2xl flex justify-center items-center gap-2 uppercase text-[10px] tracking-widest cursor-not-allowed">
+                        <Lock className="w-4 h-4" /> Applications Closed
                     </Button>
-                </Link>
+                )}
             </CardContent>
         </Card>
     );

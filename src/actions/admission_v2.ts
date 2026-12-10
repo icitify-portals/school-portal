@@ -499,10 +499,17 @@ export async function submitAdmissionApplication(data: any) {
 
         if (!template) return { success: false, error: "Form not found" };
 
-        const now = new Date();
-        const endDate = template.lateEndDate || template.endDate;
-        if (now > endDate) {
-            return { success: false, error: "Application period has closed" };
+        const [{ getAdmissionPortalStatus }, { computeAdmissionFeeAndWindow }] = await Promise.all([
+            import('./registrar-admission'),
+            import('@/lib/admission-window'),
+        ]);
+        const portalStatus = await getAdmissionPortalStatus();
+        const windowInfo = computeAdmissionFeeAndWindow(template, {
+            globalClosed: portalStatus.isClosed,
+            globalClosedMessage: portalStatus.closedMessage,
+        });
+        if (!windowInfo.isOpen) {
+            return { success: false, error: windowInfo.closedReason || "Application period has closed" };
         }
 
         // Check age eligibility
@@ -3150,7 +3157,7 @@ export async function finalizeStudentAdmission(applicationId: number) {
 
 import { SplitPaymentEngine } from "@/services/SplitPaymentEngine";
 
-export async function processAdmissionPayment(applicationId: number, feeStructureId: number, applicantEmail: string, applicantName: string, applicantPhone?: string) {
+export async function processAdmissionPayment(applicationId: number, feeStructureId: number | null | undefined, applicantEmail: string, applicantName: string, applicantPhone?: string) {
     await requireApplicant();
     try {
         const engine = new SplitPaymentEngine();
@@ -3210,6 +3217,29 @@ export async function registerApplicant(data: any) {
         // Validate required fields
         if (!templateId || !surname || !firstName || !cleanEmail || !phone || !password) {
             return { success: false, error: "All required fields must be filled." };
+        }
+
+        // Enforce Registrar admission portal closure and template window before registering
+        const [{ getAdmissionPortalStatus }, { computeAdmissionFeeAndWindow }] = await Promise.all([
+            import('./registrar-admission'),
+            import('@/lib/admission-window'),
+        ]);
+        const portalStatus = await getAdmissionPortalStatus();
+        const targetTemplate = await db.query.admissionFormTemplates.findFirst({
+            where: eq(admissionFormTemplates.id, Number(templateId)),
+        });
+        if (!targetTemplate) {
+            return { success: false, error: "Admission form template not found." };
+        }
+        const windowInfo = computeAdmissionFeeAndWindow(targetTemplate, {
+            globalClosed: portalStatus.isClosed,
+            globalClosedMessage: portalStatus.closedMessage,
+        });
+        if (!windowInfo.isOpen) {
+            return {
+                success: false,
+                error: windowInfo.closedReason || "Admission applications are currently closed.",
+            };
         }
 
         // Validate email format
@@ -3464,17 +3494,34 @@ export async function getApplicantApplication(applicationId: number, applicantId
                 app.jambRegNumber = extractedJamb.toString().trim().toUpperCase();
             }
 
-            // Calculate exact fee from structure
+            // Calculate exact effective fee (reviewed application fee + late application fee if in late window)
+            const [{ getAdmissionPortalStatus }, { computeAdmissionFeeAndWindow }] = await Promise.all([
+                import('./registrar-admission'),
+                import('@/lib/admission-window'),
+            ]);
+            const portalStatus = await getAdmissionPortalStatus();
+            let feeStructureTotal = 0;
             if ((app as any).template.feeStructureId) {
                 const items = await db.select().from(feeStructureItems).where(eq(feeStructureItems.feeStructureId, (app as any).template.feeStructureId));
-                const total = items.reduce((acc, curr) => acc + parseFloat(curr.amount as string), 0);
-                // @ts-expect-error
-                app.template.calculatedFee = total;
-            } else {
-                // Fallback to static applicationFee
-                // @ts-expect-error
-                app.template.calculatedFee = parseFloat(app.template.applicationFee || "0");
+                feeStructureTotal = items.reduce((acc, curr) => acc + parseFloat(curr.amount as string), 0);
             }
+            const windowInfo = computeAdmissionFeeAndWindow((app as any).template, {
+                feeStructureTotal,
+                globalClosed: portalStatus.isClosed,
+                globalClosedMessage: portalStatus.closedMessage,
+            });
+            // @ts-expect-error
+            app.template.calculatedFee = windowInfo.effectiveFee;
+            // @ts-expect-error
+            app.template.baseApplicationFee = windowInfo.baseFee;
+            // @ts-expect-error
+            app.template.lateApplicationFee = windowInfo.lateFee;
+            // @ts-expect-error
+            app.template.isLateWindow = windowInfo.isLate;
+            // @ts-expect-error
+            app.template.isApplicationClosed = !windowInfo.isOpen;
+            // @ts-expect-error
+            app.template.closedReason = windowInfo.closedReason;
         }
 
         // Attach user name parts for auto-population into form fields
@@ -3579,11 +3626,33 @@ export async function submitApplicationFinal(applicationId: number, applicantId:
 
         const template = await getTemplateWithSections(application.templateId);
 
-        // Server-side payment verification
-        const appFee = template?.feeStructureId ? await (async () => {
+        const [{ getAdmissionPortalStatus }, { computeAdmissionFeeAndWindow }] = await Promise.all([
+            import('./registrar-admission'),
+            import('@/lib/admission-window'),
+        ]);
+        const portalStatus = await getAdmissionPortalStatus();
+        const feeStructureTotal = template?.feeStructureId ? await (async () => {
             const items = await db.select().from(feeStructureItems).where(eq(feeStructureItems.feeStructureId, template!.feeStructureId!));
             return items.reduce((acc, curr) => acc + parseFloat(curr.amount as string), 0);
-        })() : parseFloat(template?.applicationFee || "0");
+        })() : 0;
+
+        const windowInfo = template
+            ? computeAdmissionFeeAndWindow(template, {
+                  feeStructureTotal,
+                  globalClosed: portalStatus.isClosed,
+                  globalClosedMessage: portalStatus.closedMessage,
+              })
+            : null;
+
+        if (windowInfo && !windowInfo.isOpen) {
+            return {
+                success: false,
+                error: windowInfo.closedReason || "Admission applications are currently closed.",
+            };
+        }
+
+        // Server-side payment verification (includes reviewed form fee + late fee if applicable)
+        const appFee = windowInfo ? windowInfo.effectiveFee : parseFloat(template?.applicationFee || "0");
         
         if (appFee > 0 && application.paymentStatus !== 'paid') {
             return { success: false, error: "Application fee must be paid before submission." };

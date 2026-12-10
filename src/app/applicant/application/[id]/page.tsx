@@ -578,11 +578,12 @@ export default function StatefulApplicationPage() {
     const handlePayment = async () => {
         setPaymentProcessing(true);
         try {
-            if (application.template.feeStructureId) {
+            const feeToPay = application.template.calculatedFee || parseFloat(application.template.applicationFee || "0");
+            if (application.template.feeStructureId || feeToPay > 0) {
                 // Proceed directly to payment
                 try {
                     const applicantPhone = application?.applicant?.phone || application?.phone || "";
-                    const res = await processAdmissionPayment(applicationId, application.template.feeStructureId!, session!.user!.email, session!.user!.name || "Applicant", applicantPhone);
+                    const res = await processAdmissionPayment(applicationId, application.template.feeStructureId ?? null, session!.user!.email, session!.user!.name || "Applicant", applicantPhone);
                     if (res.success && res.checkoutUrl) {
                         window.location.href = res.checkoutUrl;
                     } else if (res.success && res.rrr) {
@@ -632,6 +633,11 @@ export default function StatefulApplicationPage() {
     if (!application) return <div>Application not found</div>;
 
     const applicationFeeToPay = application.template.calculatedFee || parseFloat(application.template.applicationFee || "0");
+    const baseApplicationFee = application.template.baseApplicationFee ?? applicationFeeToPay;
+    const lateApplicationFee = application.template.lateApplicationFee || 0;
+    const isLateWindow = Boolean(application.template.isLateWindow);
+    const isApplicationClosed = Boolean(application.template.isApplicationClosed);
+    const closedReason = application.template.closedReason || "Admission applications are currently closed by the Office of the Registrar.";
     const processingFeeToPay = parseFloat(application.template.processingFee || "0");
     const maxStage = (() => {
         if (applicationFeeToPay > 0 && application.paymentStatus !== 'paid') return 0;
@@ -656,6 +662,28 @@ export default function StatefulApplicationPage() {
                         <p className="text-gray-500 font-medium text-sm leading-relaxed">
                             You are required to pay an application fee of ₦{applicationFeeToPay.toLocaleString()} to continue with your application.
                         </p>
+                        {isLateWindow && lateApplicationFee > 0 && (
+                            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-left text-xs text-amber-900 space-y-1">
+                                <p className="font-bold uppercase tracking-wider text-amber-800">Late Application Window Active</p>
+                                <div className="flex justify-between">
+                                    <span>Application Form Fee:</span>
+                                    <span className="font-bold">₦{baseApplicationFee.toLocaleString()}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span>Late Application Fee:</span>
+                                    <span className="font-bold">₦{lateApplicationFee.toLocaleString()}</span>
+                                </div>
+                                <div className="flex justify-between border-t border-amber-200 pt-1 text-sm font-black">
+                                    <span>Total Payable:</span>
+                                    <span>₦{applicationFeeToPay.toLocaleString()}</span>
+                                </div>
+                            </div>
+                        )}
+                        {isApplicationClosed && application.paymentStatus !== 'paid' && (
+                            <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 text-sm font-semibold text-rose-700">
+                                {closedReason}
+                            </div>
+                        )}
                     </div>
                     {application.paymentStatus === 'paid' ? (
                         <>
@@ -671,10 +699,10 @@ export default function StatefulApplicationPage() {
                         </>
                     ) : (
                         <Button 
-                            onClick={handlePayment} disabled={paymentProcessing}
-                            className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-6 rounded-xl uppercase text-sm tracking-widest transition-all shadow-md flex items-center justify-center gap-3"
+                            onClick={handlePayment} disabled={paymentProcessing || isApplicationClosed}
+                            className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-6 rounded-xl uppercase text-sm tracking-widest transition-all shadow-md flex items-center justify-center gap-3 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                            {paymentProcessing ? <Loader2 className="w-5 h-5 animate-spin" /> : <><CreditCard className="w-5 h-5" /> Pay ₦{applicationFeeToPay.toLocaleString()}</>}
+                            {paymentProcessing ? <Loader2 className="w-5 h-5 animate-spin" /> : isApplicationClosed ? "Applications Closed" : <><CreditCard className="w-5 h-5" /> Pay ₦{applicationFeeToPay.toLocaleString()}</>}
                         </Button>
                     )}
                 </Card>

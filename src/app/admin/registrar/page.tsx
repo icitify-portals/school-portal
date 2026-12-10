@@ -4,17 +4,26 @@ import { Users, AlertTriangle, GraduationCap, FileCheck2, School, Hash, Camera, 
 import { db } from "@/db/db";
 import { students } from "@/db/schema";
 import { count, eq } from "drizzle-orm";
+import { getRegistrarAdmissionOverview } from "@/actions/registrar-admission";
+import { RegistrarAdmissionControl } from "@/components/registrar/RegistrarAdmissionControl";
 
 export const dynamic = "force-dynamic";
 
 export default async function RegistrarDashboardPage() {
     let totalStudents = 0;
+    let admissionOverview: Awaited<ReturnType<typeof getRegistrarAdmissionOverview>> | null = null;
     
     try {
         const studentCountData = await db.select({ value: count() }).from(students);
         totalStudents = studentCountData[0].value;
     } catch (e) {
         console.error("Registrar Dashboard Stats Error:", e);
+    }
+
+    try {
+        admissionOverview = await getRegistrarAdmissionOverview();
+    } catch (e) {
+        console.error("Registrar Admission Overview Error:", e);
     }
 
     // Mock stats for modules that will be built in the next phases
@@ -79,6 +88,13 @@ export default async function RegistrarDashboardPage() {
                     </CardContent>
                 </Card>
             </div>
+
+            {admissionOverview && (
+                <RegistrarAdmissionControl
+                    initialPortalStatus={admissionOverview.portalStatus}
+                    initialTemplates={admissionOverview.templates}
+                />
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-4">
                 <Link href="/admin/students" className="group">

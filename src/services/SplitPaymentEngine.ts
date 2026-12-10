@@ -904,7 +904,7 @@ export class SplitPaymentEngine {
     }
 
     // Checkout for Admission Form (No student ID originally, but we'll try to find the student by email)
-    async checkoutAdmissionForm(applicationId: number, feeStructureId: number, applicantEmail: string, applicantName: string, applicantPhone?: string) {
+    async checkoutAdmissionForm(applicationId: number, feeStructureId: number | null | undefined, applicantEmail: string, applicantName: string, applicantPhone?: string) {
         // 1. Fetch Bursary Settings
         const settingsRecords = await db.query.bursarySettings.findMany();
         const settings: any = {};
@@ -913,23 +913,70 @@ export class SplitPaymentEngine {
         const activeGateway = 'alatpay'; // Replaced Remita for admission forms
         const feeBearerRule = settings[`${activeGateway}_fee_bearer`] || 'default';
 
-        const structureRows = await db.select().from(feeStructures).where(eq(feeStructures.id, feeStructureId)).limit(1);
-        if (!structureRows || structureRows.length === 0) return { success: false, reference: "", error: "Admission Fee Structure not found" };
-        const structure = structureRows[0];
+        // 2. Enforce admission portal closure & compute reviewed application fee + late application fee
+        const [{ getAdmissionPortalStatus }, { computeAdmissionFeeAndWindow }] = await Promise.all([
+            import('@/actions/registrar-admission'),
+            import('@/lib/admission-window'),
+        ]);
+        const portalStatus = await getAdmissionPortalStatus();
 
-        const itemRows = await db.select({
-            item: feeStructureItems,
-            feeItem: feeItems
-        }).from(feeStructureItems)
-          .leftJoin(feeItems, eq(feeStructureItems.feeItemId, feeItems.id))
-          .where(eq(feeStructureItems.feeStructureId, feeStructureId));
-          
-        const items = itemRows.map(r => ({ ...r.item, feeItem: r.feeItem }));
+        const appRow = await db.query.admissionApplicationsV2.findFirst({
+            where: eq(admissionApplicationsV2.id, applicationId),
+        });
+        const templateRow = appRow
+            ? await db.query.admissionFormTemplates.findFirst({
+                  where: eq(admissionFormTemplates.id, appRow.templateId),
+              })
+            : null;
 
-        // feeStructures has no stored total — derive it from its line items
-        const billTotal = items.reduce((sum, item) => sum + parseFloat(item.amount as string || "0"), 0);
+        let structure: any = null;
+        let items: any[] = [];
+        if (feeStructureId) {
+            const structureRows = await db.select().from(feeStructures).where(eq(feeStructures.id, feeStructureId)).limit(1);
+            structure = structureRows[0] || null;
+            if (structure) {
+                const itemRows = await db.select({
+                    item: feeStructureItems,
+                    feeItem: feeItems
+                }).from(feeStructureItems)
+                  .leftJoin(feeItems, eq(feeStructureItems.feeItemId, feeItems.id))
+                  .where(eq(feeStructureItems.feeStructureId, feeStructureId));
+                items = itemRows.map(r => ({ ...r.item, feeItem: r.feeItem }));
+            }
+        }
+
+        const structureTotal = items.reduce((sum, item) => sum + parseFloat(item.amount as string || "0"), 0);
+
+        const windowInfo = templateRow
+            ? computeAdmissionFeeAndWindow(templateRow, {
+                  feeStructureTotal: structureTotal,
+                  globalClosed: portalStatus.isClosed,
+                  globalClosedMessage: portalStatus.closedMessage,
+              })
+            : {
+                  phase: portalStatus.isClosed ? 'closed' as const : 'regular' as const,
+                  isOpen: !portalStatus.isClosed,
+                  isLate: false,
+                  baseFee: structureTotal,
+                  lateFee: 0,
+                  effectiveFee: structureTotal,
+                  regularEndDate: null,
+                  lateEndDate: null,
+                  effectiveClosingDate: null,
+                  closedReason: portalStatus.isClosed ? portalStatus.closedMessage : null,
+              };
+
+        if (!windowInfo.isOpen) {
+            return {
+                success: false,
+                reference: "",
+                error: windowInfo.closedReason || "Admission applications are currently closed.",
+            };
+        }
+
+        const billTotal = windowInfo.effectiveFee;
         if (billTotal <= 0) {
-            return { success: false, reference: "", error: "This fee structure has no fee items configured. Please add at least one item with an amount." };
+            return { success: false, reference: "", error: "This application form has no fee configured. Please contact the Admissions Office." };
         }
 
         // --- WALLET DEDUCTION LOGIC ---
@@ -1079,6 +1126,12 @@ export class SplitPaymentEngine {
         // Look up the applicant's real phone number so we don't send a dummy value to the gateway
         const applicantUser = await db.query.users.findFirst({ where: eq(users.email, applicantEmail) });
 
+        const descriptionBase = structure?.name || templateRow?.name || "Admission Application Form";
+        const paymentDescription =
+            windowInfo.isLate && windowInfo.lateFee > 0
+                ? `${descriptionBase} (Includes ₦${windowInfo.lateFee.toLocaleString()} Late Application Fee)`
+                : descriptionBase;
+
         // @ts-expect-error - TS2576: Auto-suppressed for build
         const adapter = SplitPaymentEngine.getAdapter(activeGateway);
         const result = await adapter.initializeSplitPayment(
@@ -1093,7 +1146,7 @@ export class SplitPaymentEngine {
                 payerFirstName: applicantUser?.firstName || "",
                 payerLastName: applicantUser?.surname || "",
                 payerPhone: applicantPhone || applicantUser?.phone || "",
-                description: structure.name,
+                description: paymentDescription,
                 defaultBusinessId: ALATPAY_PUBLIC_ACCOUNTS.STUDIO_1.businessId,
                 applicationId
             }
