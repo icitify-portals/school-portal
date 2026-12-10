@@ -53,6 +53,9 @@ jobs:
     needs: build-and-push
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: read
 
     steps:
       - name: Deploy to production
@@ -62,8 +65,9 @@ jobs:
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           script: |
+            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
             cd /var/www/school-portal
-            docker compose pull
-            docker compose up -d --remove-orphans
+            docker compose -f compose.yml pull school-portal-app
+            docker compose -f compose.yml up -d --remove-orphans school-portal-app
             docker image prune -f
             echo "Deployed successfully at $(date)"
