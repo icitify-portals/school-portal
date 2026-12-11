@@ -40,6 +40,8 @@ export function AlatpayInlineCheckout({
     const [gatewayError, setGatewayError] = useState<string | null>(null);
     const [isOpening, setIsOpening] = useState(false);
     const hasAutoTriggeredRef = useRef(false);
+    const hasCompletedRef = useRef(false);
+    const isUnmountingRef = useRef(false);
     const popupRef = useRef<any>(null);
 
     useEffect(() => {
@@ -131,14 +133,29 @@ export function AlatpayInlineCheckout({
                 const cleanFirstName = firstName?.trim() || "Applicant";
                 const cleanLastName = lastName?.trim() || cleanFirstName;
                 const cleanEmail = email?.trim() || "applicant@fssibadan.edu.ng";
-                const cleanPhone = phone && phone.trim() !== "" ? phone.trim() : "08012345678";
+                const rawDigits = (phone || "").replace(/\D/g, "");
+                const normalizedPhone = rawDigits.startsWith("234") && rawDigits.length === 13
+                    ? `0${rawDigits.slice(3)}`
+                    : rawDigits;
+                const cleanPhone = normalizedPhone.length >= 10 && normalizedPhone.length <= 15
+                    ? normalizedPhone
+                    : "08012345678";
+                const cleanAmount = Math.round(amount * 100) / 100;
+
+                const handleApproved = (response: any) => {
+                    if (hasCompletedRef.current) return;
+                    hasCompletedRef.current = true;
+                    setIsOpening(false);
+                    toast.success("Payment received. Finalizing your transaction...");
+                    onSuccess(response);
+                };
 
                 // @ts-ignore
                 const popup = window.Alatpay.setup({
                     apiKey,
                     businessId,
                     email: cleanEmail,
-                    amount,
+                    amount: cleanAmount,
                     currency: "NGN",
                     firstName: cleanFirstName,
                     lastName: cleanLastName,
@@ -161,22 +178,41 @@ export function AlatpayInlineCheckout({
                         forceTransport: "iframe",
                     },
                     onTransaction: function (response: any) {
-                        setIsOpening(false);
                         console.log("ALATPay onTransaction response:", JSON.stringify(response));
-                        const statusStr = String(response?.status ?? "").toLowerCase();
-                        const messageStr = String(response?.message ?? "").toLowerCase();
+                        const statusStr = String(response?.status ?? "").trim().toLowerCase();
+                        const nestedStatusStr = String(
+                            response?.data?.status ??
+                            response?.data?.transactionStatus ??
+                            response?.transactionStatus ??
+                            ""
+                        ).trim().toLowerCase();
+                        const messageStr = String(response?.message ?? response?.data?.message ?? "").trim().toLowerCase();
+                        const isFailureMessage =
+                            messageStr.includes("fail") ||
+                            messageStr.includes("declin") ||
+                            messageStr.includes("cancel") ||
+                            messageStr.includes("error");
+                        const successKeywords = ["approved", "successful", "success", "completed", "paid"];
                         const isApproved =
                             response?.status === true ||
-                            ["approved", "successful", "success", "completed"].includes(statusStr) ||
-                            ["approved", "successful", "success", "completed"].includes(messageStr);
+                            response?.data?.status === true ||
+                            successKeywords.includes(statusStr) ||
+                            successKeywords.includes(nestedStatusStr) ||
+                            (!isFailureMessage && successKeywords.some((kw) => messageStr.includes(kw)));
+
                         if (isApproved) {
-                            toast.success("Payment received. Verifying with gateway...");
-                            onSuccess(response);
+                            handleApproved(response);
                         } else {
+                            setIsOpening(false);
                             onError?.(response);
                         }
                     },
+                    onSuccess: function (response: any) {
+                        console.log("ALATPay onSuccess response:", JSON.stringify(response));
+                        handleApproved(response);
+                    },
                     onError: function (err: any) {
+                        if (hasCompletedRef.current) return;
                         setIsOpening(false);
                         const rawMsg = typeof err === "string" ? err : err?.message || "Failed to connect to ALATPay.";
                         console.error("ALATPay Checkout Error:", err);
@@ -188,6 +224,9 @@ export function AlatpayInlineCheckout({
                     },
                     onClose: function () {
                         setIsOpening(false);
+                        if (hasCompletedRef.current || isUnmountingRef.current) {
+                            return;
+                        }
                         onClose();
                     },
                 });
@@ -224,7 +263,9 @@ export function AlatpayInlineCheckout({
     }, [isScriptLoaded, amount]);
 
     useEffect(() => {
+        isUnmountingRef.current = false;
         return () => {
+            isUnmountingRef.current = true;
             try {
                 popupRef.current?.close?.();
             } catch {}

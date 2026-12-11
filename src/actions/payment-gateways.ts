@@ -212,9 +212,12 @@ export async function verifyPayment(gateway: string, reference: string, rrr?: st
         const dbSecretKey = settings[`gateway_${gateway}_key`];
         let secretKey = targetSecretKey || dbSecretKey || process.env[`${def.envPrefix}_SECRET_KEY`] || process.env[`${def.envPrefix}_API_KEY`];
         
-        if (!secretKey && gateway === 'alatpay') {
+        if (gateway === 'alatpay') {
+            // For ALATPay, always resolve the designated account secret key by reference prefix
+            // (e.g. PAY-ADM- / ACC- -> FSS TECH STUDIO 1) unless an explicit targetSecretKey was passed,
+            // so a generic MAIN key in bursary_settings or env cannot break STUDIO_1 verification.
             const { getAlatpaySecretKeyByReference } = await import('@/lib/alatpay-server');
-            secretKey = getAlatpaySecretKeyByReference(reference);
+            secretKey = targetSecretKey || getAlatpaySecretKeyByReference(reference) || secretKey;
         }
 
         if (!secretKey) return { error: `${def.name} not configured` };
@@ -299,7 +302,8 @@ export async function verifyPayment(gateway: string, reference: string, rrr?: st
                 if (res.ok) {
                     const data = await res.json();
                     const txData = data?.data || data;
-                    verified = txData?.status === 'successful' || txData?.status === 'Approved' || data?.status === 'successful' || data?.status === 'Approved';
+                    const txStatus = String(txData?.status ?? data?.status ?? '').trim().toLowerCase();
+                    verified = ['successful', 'approved', 'completed', 'success', 'paid'].includes(txStatus);
                     amount = txData?.amount || data?.amount || 0;
                     gatewayTransactionId = txData?.transactionId || txData?.transaction_id || txData?.id || data?.transactionId || data?.transaction_id || undefined;
                     

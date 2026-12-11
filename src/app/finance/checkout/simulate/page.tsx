@@ -45,6 +45,7 @@ function CheckoutSimulatorContent() {
     const [status, setStatus] = useState<'idle' | 'success' | 'failed'>('idle');
     const [statusMessage, setStatusMessage] = useState("");
     const [billId, setBillId] = useState<number | undefined>(undefined);
+    const [showAlatpayModal, setShowAlatpayModal] = useState(true);
 
     useEffect(() => {
         const nextAmount = Number.parseFloat(amountStr);
@@ -115,11 +116,12 @@ function CheckoutSimulatorContent() {
 
     const theme = getGatewayTheme();
 
-    const handleSimulate = async (outcome: 'completed' | 'failed') => {
+    const handleSimulate = async (outcome: 'completed' | 'failed', gatewayTxId?: string) => {
         setLoading(true);
+        setShowAlatpayModal(false);
         try {
             const skipVerification = gateway === 'alatpay';
-            const res = await resolveOnlinePaymentAction(reference, outcome, billId, skipVerification);
+            const res = await resolveOnlinePaymentAction(reference, outcome, billId, skipVerification, gatewayTxId);
             if (res.success) {
                 if (outcome === 'completed') {
                     setStatus('success');
@@ -313,7 +315,18 @@ function CheckoutSimulatorContent() {
                                 </div>
                             )}
 
-                            {gateway === 'alatpay' && amount > 0 && (
+                            {gateway === 'alatpay' && amount > 0 && !showAlatpayModal && (
+                                <Button
+                                    className="bg-[#8A2132] hover:bg-[#6c1a27] text-white w-full py-6 font-semibold flex items-center justify-center gap-2"
+                                    disabled={loading}
+                                    onClick={() => setShowAlatpayModal(true)}
+                                >
+                                    <CreditCard className="w-5 h-5" />
+                                    Pay ₦{amount.toLocaleString()} with ALATPay
+                                </Button>
+                            )}
+
+                            {gateway === 'alatpay' && amount > 0 && showAlatpayModal && (
                                 <div className="mt-8 relative z-10">
                                     <AlatpayInlineCheckout 
                                         reference={reference}
@@ -326,9 +339,18 @@ function CheckoutSimulatorContent() {
                                         phone={payerPhone}
                                         description={description}
                                         session={searchParams.get('session')}
-                                        onSuccess={() => handleSimulate('completed')} 
-                                        onClose={() => setStatus('idle')}
+                                        onSuccess={(resp) => {
+                                            const gwTxId =
+                                                resp?.data?.transactionId ||
+                                                resp?.data?.id ||
+                                                resp?.transactionId ||
+                                                resp?.id ||
+                                                undefined;
+                                            handleSimulate('completed', gwTxId ? String(gwTxId) : undefined);
+                                        }}
+                                        onClose={() => setShowAlatpayModal(false)}
                                         onError={(e) => {
+                                            setShowAlatpayModal(false);
                                             setStatus('failed');
                                             setStatusMessage(typeof e === 'string' ? e : e?.message || "ALATPay checkout failed");
                                         }}

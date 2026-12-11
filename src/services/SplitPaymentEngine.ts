@@ -1049,8 +1049,17 @@ export class SplitPaymentEngine {
                                 eq(gatewaySubaccounts.gatewayName, activeGateway as 'paystack' | 'flutterwave' | 'remita')
                             )
                         });
-                        subaccountCode = sub?.gatewaySubaccountCode
-                            || (activeGateway === 'alatpay' ? (getAlatpayBusinessIdByAccountName(account.accountName) || ALATPAY_PUBLIC_ACCOUNTS.STUDIO_1.businessId) : undefined);
+                        if (activeGateway === 'alatpay') {
+                            // Admission Application Forms must always route to FSS TECH STUDIO 1,
+                            // preventing a stale or MAIN gateway_subaccounts row from hijacking checkout.
+                            const dbCode = sub?.gatewaySubaccountCode?.trim();
+                            const isMainOverride = dbCode?.toLowerCase() === ALATPAY_PUBLIC_ACCOUNTS.MAIN.businessId.toLowerCase();
+                            subaccountCode = (!dbCode || isMainOverride)
+                                ? ALATPAY_PUBLIC_ACCOUNTS.STUDIO_1.businessId
+                                : dbCode;
+                        } else {
+                            subaccountCode = sub?.gatewaySubaccountCode;
+                        }
                     }
 
                     splits.push({

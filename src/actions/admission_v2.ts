@@ -3185,6 +3185,13 @@ export async function requeryAdmissionPayment(applicationId: number) {
         }
 
         if (latestTx.status === 'completed') {
+            // Self-heal application paymentStatus/paymentReference in case transaction settled without updating application row
+            await db.update(admissionApplicationsV2)
+                .set({
+                    paymentStatus: 'paid',
+                    paymentReference: latestTx.gatewayReference || undefined,
+                })
+                .where(eq(admissionApplicationsV2.id, applicationId));
             return { success: true, message: "Payment already marked as completed." };
         }
 

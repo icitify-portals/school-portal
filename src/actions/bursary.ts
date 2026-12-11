@@ -3136,7 +3136,7 @@ export async function postOnBehalfDirectPayment(
     }
 }
 
-export async function resolveOnlinePaymentAction(reference: string, status: 'completed' | 'failed', billId?: number, skipGatewayVerification?: boolean) {
+export async function resolveOnlinePaymentAction(reference: string, status: 'completed' | 'failed', billId?: number, skipGatewayVerification?: boolean, providedGatewayTxId?: string | null) {
     try {
         return await db.transaction(async (tx) => {
             // 1. Fetch the transaction
@@ -3207,7 +3207,7 @@ export async function resolveOnlinePaymentAction(reference: string, status: 'com
             }
 
             // 3. Verify with gateway and capture gateway transaction ID
-            let gatewayTxId = null;
+            let gatewayTxId: string | null = providedGatewayTxId || null;
             if (!skipGatewayVerification) {
                 const { verifyPayment } = await import('@/actions/payment-gateways');
                 const verification = await verifyPayment(txRecord.gateway || 'remita', reference, txRecord.rrr || undefined);
@@ -3251,7 +3251,8 @@ export async function resolveOnlinePaymentAction(reference: string, status: 'com
                     const { admissionApplicationsV2, users } = await import('@/db/schema');
                     await tx.update(admissionApplicationsV2)
                         .set({ 
-                            paymentStatus: 'paid'
+                            paymentStatus: 'paid',
+                            paymentReference: reference
                         })
                         .where(eq(admissionApplicationsV2.id, applicationId));
                     
