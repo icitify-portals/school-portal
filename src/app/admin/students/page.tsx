@@ -83,6 +83,7 @@ function StudentsPageContent() {
     const semesterParam = searchParams.get("semester") || undefined;
     const deptIdParam = searchParams.get("deptId") || undefined;
     const progIdParam = searchParams.get("programmeId") || undefined;
+    const studyModeParam = searchParams.get("studyMode") || undefined;
     const statusParam = searchParams.get("status") || "active";
     const gradYearParam = searchParams.get("gradYear") || undefined;
 
@@ -157,6 +158,7 @@ function StudentsPageContent() {
                 semester: semesterParam,
                 departmentId: deptIdParam ? parseInt(deptIdParam) : undefined,
                 programmeId: progIdParam ? parseInt(progIdParam) : undefined,
+                studyMode: studyModeParam,
                 status: effectiveStatus,
                 graduationYear: gradYearParam
             });
@@ -175,7 +177,7 @@ function StudentsPageContent() {
         } finally {
             setLoading(false);
         }
-    }, [search, page, pageSize, level, sessionParam, semesterParam, deptIdParam, progIdParam, effectiveStatus, gradYearParam]);
+    }, [search, page, pageSize, level, sessionParam, semesterParam, deptIdParam, progIdParam, studyModeParam, effectiveStatus, gradYearParam]);
 
     useEffect(() => {
         fetchStudents();
@@ -252,6 +254,7 @@ function StudentsPageContent() {
         semesterParam ||
         deptIdParam ||
         progIdParam ||
+        studyModeParam ||
         gradYearParam ||
         (searchParams.has("status") && statusParam !== "all")
     );
@@ -339,6 +342,17 @@ function StudentsPageContent() {
             params.set("status", value);
         } else {
             params.delete("status");
+        }
+        params.set("page", "1");
+        router.push(`${pathname}?${params.toString()}`);
+    };
+
+    const handleStudyModeChange = (value: string) => {
+        const params = new URLSearchParams(searchParams);
+        if (value) {
+            params.set("studyMode", value);
+        } else {
+            params.delete("studyMode");
         }
         params.set("page", "1");
         router.push(`${pathname}?${params.toString()}`);
@@ -579,7 +593,9 @@ function StudentsPageContent() {
                 departmentId: hasMultiDepts ? undefined : (deptIdParam ? parseInt(deptIdParam) : undefined),
                 departmentIds: hasMultiDepts ? overrideFilters?.departmentIds : undefined,
                 programmeId: overrideFilters?.clearProgramme ? undefined : (overrideFilters?.programmeId ?? (progIdParam ? parseInt(progIdParam) : undefined)),
-                studyModes: overrideFilters?.studyModes && overrideFilters.studyModes.length > 0 ? overrideFilters.studyModes : undefined,
+                studyModes: overrideFilters?.studyModes && overrideFilters.studyModes.length > 0
+                    ? overrideFilters.studyModes
+                    : (studyModeParam ? [studyModeParam] : undefined),
                 financialStatus: overrideFilters?.financialStatus,
                 status: hasMultiLevels ? undefined : (overrideFilters?.status ?? effectiveStatus),
                 graduationYear: (overrideFilters?.clearGradYear || hasMultiGradYears) ? undefined : (overrideFilters?.graduationYear ?? gradYearParam),
@@ -819,6 +835,17 @@ function StudentsPageContent() {
                         ))}
                     </select>
 
+                    <select
+                        className="px-3 h-10 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white shadow-sm text-xs font-bold uppercase tracking-wider text-slate-700 cursor-pointer"
+                        value={studyModeParam || ""}
+                        onChange={(e) => handleStudyModeChange(e.target.value)}
+                    >
+                        <option value="">All Study Modes</option>
+                        <option value="full-time">Full-Time</option>
+                        <option value="part-time">Part-Time / DPP</option>
+                        <option value="elearning">E-Learning</option>
+                    </select>
+
                       <div className="relative w-full md:w-64">
                           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
                           <input
@@ -1008,6 +1035,7 @@ function StudentsPageContent() {
                                 <th className="px-6 py-4">Student</th>
                                 <th className="px-6 py-4">Matric No.</th>
                                 <th className="px-6 py-4">Level</th>
+                                <th className="px-4 py-4">Mode</th>
                                 <th className="px-6 py-4">Session</th>
                                 <th className="px-6 py-4">Programme</th>
                                 <th className="px-6 py-4">Wallet</th>
@@ -1019,13 +1047,13 @@ function StudentsPageContent() {
                         <tbody className="divide-y divide-slate-100">
                             {loading ? (
                                 <tr>
-                                    <td colSpan={10} className="px-6 py-10 text-center">
+                                    <td colSpan={11} className="px-6 py-10 text-center">
                                         <Loader2 className="w-6 h-6 animate-spin mx-auto text-slate-400" />
                                     </td>
                                 </tr>
                             ) : students.length === 0 ? (
                                 <tr>
-                                    <td colSpan={9} className="px-6 py-10 text-center text-slate-500">
+                                    <td colSpan={11} className="px-6 py-10 text-center text-slate-500">
                                         No students found.
                                     </td>
                                 </tr>
@@ -1100,6 +1128,32 @@ function StudentsPageContent() {
                                                     })()}
                                                 </span>
                                             )}
+                                        </td>
+                                        <td className="px-4 py-4">
+                                            {(() => {
+                                                const rawMode = String(s.studyMode || "").toLowerCase();
+                                                const isElearning = rawMode === "elearning" || rawMode === "e-learning";
+                                                const isPartTime = !isElearning && (rawMode === "part-time" || rawMode === "part_time" || rawMode === "dpp" || String(s.matricNumber || "").startsWith("DPP/"));
+                                                if (isElearning) {
+                                                    return (
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-violet-50 text-violet-700 border border-violet-200 whitespace-nowrap">
+                                                            E-Learning
+                                                        </span>
+                                                    );
+                                                }
+                                                if (isPartTime) {
+                                                    return (
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap">
+                                                            Part-Time
+                                                        </span>
+                                                    );
+                                                }
+                                                return (
+                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap">
+                                                        Full-Time
+                                                    </span>
+                                                );
+                                            })()}
                                         </td>
                                         <td className="px-6 py-4">
                                             {s.currentSession ? (
@@ -1778,6 +1832,7 @@ function StudentsPageContent() {
                                     {[
                                         { id: "full-time", label: "Full-Time" },
                                         { id: "part-time", label: "Part-Time / DPP" },
+                                        { id: "elearning", label: "E-Learning" },
                                     ].map((sm) => {
                                         const checked = multiStudyModes.includes(sm.id);
                                         return (

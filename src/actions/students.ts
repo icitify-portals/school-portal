@@ -13,7 +13,42 @@ import { isStudentMatricLocked, getLockedMatricStudentIds } from "@/lib/matric-v
 import { extractBiodataFields } from "@/lib/applicant-names";
 import { inArrayChunked } from "@/lib/db-helpers";
 
-export async function getStudents(options: { search?: string, page?: number, pageSize?: number, level?: number | string, sessionId?: string, semester?: string, departmentId?: number, programmeId?: number, status?: string, graduationYear?: number | string, graduationYears?: string[] } = {}) {
+function buildStudyModeCondition(modes: string[]) {
+    const cleaned = modes.map((m) => m.trim().toLowerCase()).filter(Boolean);
+    if (cleaned.length === 0) return undefined;
+
+    const modeClauses: any[] = [];
+    for (const lower of cleaned) {
+        if (lower.includes("elearning") || lower.includes("e-learning") || lower.includes("e_learning")) {
+            modeClauses.push(
+                sql`LOWER(${students.studyMode}) IN ('elearning', 'e-learning', 'e_learning')`
+            );
+        } else if (lower.includes("part") || lower.includes("dpp")) {
+            modeClauses.push(
+                or(
+                    sql`LOWER(${students.studyMode}) IN ('part-time', 'part_time', 'dpp')`,
+                    like(students.matricNumber, 'DPP/%')
+                )
+            );
+        } else if (lower.includes("full")) {
+            modeClauses.push(
+                and(
+                    or(
+                        sql`LOWER(${students.studyMode}) IN ('full-time', 'full_time')`,
+                        isNull(students.studyMode)
+                    ),
+                    sql`(${students.matricNumber} IS NULL OR ${students.matricNumber} NOT LIKE 'DPP/%')`
+                )
+            );
+        }
+    }
+
+    if (modeClauses.length === 1) return modeClauses[0];
+    if (modeClauses.length > 1) return or(...modeClauses);
+    return undefined;
+}
+
+export async function getStudents(options: { search?: string, page?: number, pageSize?: number, level?: number | string, sessionId?: string, semester?: string, departmentId?: number, programmeId?: number, studyMode?: string, status?: string, graduationYear?: number | string, graduationYears?: string[] } = {}) {
     try {
         const allowed = await hasPermission("students.view") || 
             await hasPermission("students.manage") || 
@@ -155,6 +190,7 @@ export async function getStudents(options: { search?: string, page?: number, pag
 
         const departmentCondition = options.departmentId ? eq(students.deptId, options.departmentId) : undefined;
         const programmeCondition = options.programmeId ? eq(students.programmeId, options.programmeId) : undefined;
+        const studyModeCondition = options.studyMode ? buildStudyModeCondition([options.studyMode]) : undefined;
 
         // Status filter. A graduant *level* already encodes a status, so when one
         // of those levels is selected we skip this to avoid an impossible
@@ -254,6 +290,7 @@ export async function getStudents(options: { search?: string, page?: number, pag
             levelCondition,
             departmentCondition,
             programmeCondition,
+            studyModeCondition,
             statusCondition,
             graduationYearCondition,
             sessionCondition,
@@ -497,34 +534,8 @@ export async function exportStudentsAction(options: {
                 ? eq(students.programmeId, options.programmeId)
                 : undefined;
 
-        let studyModeCondition: any = undefined;
         const multiStudyModes = Array.isArray(options.studyModes) ? options.studyModes.filter(Boolean) : [];
-        if (multiStudyModes.length > 0) {
-            const modeClauses: any[] = [];
-            for (const sm of multiStudyModes) {
-                const lower = sm.toLowerCase();
-                if (lower.includes("part") || lower.includes("dpp")) {
-                    modeClauses.push(
-                        or(
-                            sql`LOWER(${students.studyMode}) IN ('part-time', 'part_time', 'dpp')`,
-                            like(students.matricNumber, 'DPP/%')
-                        )
-                    );
-                } else if (lower.includes("full")) {
-                    modeClauses.push(
-                        and(
-                            or(
-                                sql`LOWER(${students.studyMode}) IN ('full-time', 'full_time')`,
-                                isNull(students.studyMode)
-                            ),
-                            sql`(${students.matricNumber} IS NULL OR ${students.matricNumber} NOT LIKE 'DPP/%')`
-                        )
-                    );
-                }
-            }
-            if (modeClauses.length === 1) studyModeCondition = modeClauses[0];
-            else if (modeClauses.length > 1) studyModeCondition = or(...modeClauses);
-        }
+        const studyModeCondition = buildStudyModeCondition(multiStudyModes);
 
         const financialCondition = options.financialStatus === "locked"
             ? eq(students.isFinanciallyLocked, true)
@@ -707,6 +718,7 @@ export async function exportStudentsAction(options: {
             "Email",
             "JAMB No",
             "Level",
+            "Study Mode",
             "Programme",
             "Department",
             "Academic Session",
@@ -753,6 +765,13 @@ export async function exportStudentsAction(options: {
                 ? (isLocked ? "Hidden from Student (NELFUND Ready)" : "Unlocked (Fees Paid)")
                 : "Not Assigned";
 
+            const rawStudyMode = String(s.studyMode || "").toLowerCase();
+            const studyModeLabel = (rawStudyMode === "elearning" || rawStudyMode === "e-learning")
+                ? "E-Learning"
+                : (rawStudyMode === "part-time" || rawStudyMode === "part_time" || rawStudyMode === "dpp" || String(s.matricNumber || "").startsWith("DPP/"))
+                    ? "Part-Time"
+                    : "Full-Time";
+
             return {
                 'S/N': index + 1,
                 'Matriculation Number': s.matricNumber || formData.matricNumber || "",
@@ -768,6 +787,7 @@ export async function exportStudentsAction(options: {
                 'Email': bio.email,
                 'JAMB No': bio.jambNumber,
                 'Level': levelLabel,
+                'Study Mode': studyModeLabel,
                 'Programme': p?.name || "",
                 'Department': d?.name || "",
                 'Academic Session': academicSessionName,
