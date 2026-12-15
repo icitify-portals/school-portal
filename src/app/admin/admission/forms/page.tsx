@@ -20,6 +20,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { getFormTemplates, saveFormTemplate, deleteFormTemplate, bulkDeleteFormTemplates, getTemplateProgrammes, linkProgrammesToTemplate, cloneFormTemplate } from "@/actions/admission_v2";
+import { getRegistrarAdmissionOverview } from "@/actions/registrar-admission";
+import { RegistrarAdmissionControl } from "@/components/registrar/RegistrarAdmissionControl";
 import { getFeeStructures } from "@/actions/bursary";
 import { seedAdmissionTemplates } from "@/actions/admission_seeder";
 import { getProgrammes } from "@/actions/programmes";
@@ -30,6 +32,7 @@ import { toast } from "sonner";
 export default function AdmissionBuilderPage() {
     const [templates, setTemplates] = useState<any[]>([]);
     const [feeStructures, setFeeStructures] = useState<any[]>([]);
+    const [admissionOverview, setAdmissionOverview] = useState<Awaited<ReturnType<typeof getRegistrarAdmissionOverview>> | null>(null);
     const [loading, setLoading] = useState(true);
     const [seeding, setSeeding] = useState(false);
     const [search, setSearch] = useState("");
@@ -114,12 +117,16 @@ export default function AdmissionBuilderPage() {
 
     const fetchData = async () => {
         setLoading(true);
-        const [templatesData, structuresData] = await Promise.all([
+        const [templatesData, structuresData, overviewData] = await Promise.all([
             getFormTemplates(),
-            getFeeStructures()
+            getFeeStructures(),
+            getRegistrarAdmissionOverview().catch(() => null),
         ]);
         setTemplates(templatesData);
         setFeeStructures(structuresData);
+        if (overviewData?.success) {
+            setAdmissionOverview(overviewData);
+        }
         setLoading(false);
     };
 
@@ -302,6 +309,13 @@ export default function AdmissionBuilderPage() {
                     </Button>
                 </div>
             </div>
+
+            {admissionOverview && (
+                <RegistrarAdmissionControl
+                    initialPortalStatus={admissionOverview.portalStatus}
+                    initialTemplates={admissionOverview.templates}
+                />
+            )}
 
             <div className="relative">
                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />

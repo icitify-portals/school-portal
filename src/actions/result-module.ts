@@ -153,7 +153,11 @@ async function persistResultRows(
   }
 
   if (toInsert.length > 0) {
-    await db.insert(studentResults).values(toInsert.map((row) => ({ ...row, batchId })));
+    const CHUNK_SIZE = 500;
+    for (let i = 0; i < toInsert.length; i += CHUNK_SIZE) {
+      const chunk = toInsert.slice(i, i + CHUNK_SIZE);
+      await db.insert(studentResults).values(chunk.map((row) => ({ ...row, batchId })));
+    }
   }
   for (const update of updates) {
     await db
@@ -858,7 +862,7 @@ export async function previewBulkImport(
   autoCreateForSession?: number
 ) {
   try {
-    const MAX_BATCH_SIZE = 1000;
+    const MAX_BATCH_SIZE = 10000;
     if (rows.length > MAX_BATCH_SIZE) {
       return {
         success: false,
@@ -870,11 +874,20 @@ export async function previewBulkImport(
         summary: null,
       };
     }
-    const allStudents = await db.query.students.findMany({
-      columns: { id: true, matricNumber: true, admissionNumber: true, name: true, firstName: true, lastName: true, programmeType: true, deptId: true, level: true },
+    const rawStudents = await db.query.students.findMany({
+      columns: { id: true, matricNumber: true, admissionNumber: true, firstName: true, lastName: true, programmeType: true, deptId: true, currentLevel: true },
+      with: { user: { columns: { name: true } } },
     });
+    const allStudents = rawStudents.map((s) => ({
+      ...s,
+      name: s.user?.name || `${s.firstName || ""} ${s.lastName || ""}`.trim(),
+      level: s.currentLevel,
+    }));
 
-    const batch = await db.query.resultBatches.findFirst({ where: eq(resultBatches.id, batchId) });
+    const batch = await db.query.resultBatches.findFirst({
+      where: eq(resultBatches.id, batchId),
+      with: { gradingScale: true },
+    });
     const gradingRules = batch?.gradingScale?.rules || '[]';
     const rules: { min: number; max: number; grade: string; point: number }[] = JSON.parse(gradingRules);
 
@@ -1120,7 +1133,7 @@ export async function addMultiCourseBulkResults(
   duplicateMode: "overwrite" | "skip" = "overwrite"
 ) {
   try {
-    const MAX_BATCH_SIZE = 1000;
+    const MAX_BATCH_SIZE = 10000;
     if (rows.length > MAX_BATCH_SIZE) {
       return {
         success: false,
@@ -1348,40 +1361,155 @@ export async function getResultTemplateStudents(filters: {
     const allowed = await hasRole("admin") || await hasRole("superadmin") || await hasRole("registrar") || await hasRole("record_officer") || await hasPermission("result_module.manage");
     if (!allowed) return { success: false, error: "Unauthorized: Insufficient permissions to download result template" };
 
-    const queryConditions: any[] = [];
-    // Only active students should appear in result templates
-    queryConditions.push(eq(students.status, "active" as any));
+    // Resolve target session context: explicit sessionId takes precedence, otherwise fall back to the batch's session.
+    const targetSessionId = filters.sessionId || filters.batchSessionId;
+    let targetSessionIds: number[] = [];
+    let isHistoricalSession = false;
+    let historicalCohortIds: number[] | null = null;
+    let targetSessionName: string | null = null;
 
+    if (targetSessionId) {
+      const targetSession = await db.query.academicSessions.findFirst({
+        where: eq(academicSessions.id, targetSessionId),
+      });
+      if (targetSession) {
+        targetSessionName = targetSession.name;
+        // Include duplicate session rows sharing the same name (e.g. duplicate '2025/2026' rows)
+        const sameNameSessions = await db.query.academicSessions.findMany({
+          where: eq(academicSessions.name, targetSession.name),
+          columns: { id: true, isCurrent: true },
+        });
+        targetSessionIds = sameNameSessions.map((s) => s.id);
+        isHistoricalSession = !sameNameSessions.some((s) => s.isCurrent);
+      } else {
+        targetSessionIds = [targetSessionId];
+      }
+    }
+
+    // For a past/historical session (e.g. 2025/2026 after transitioning to 2026/2027),
+    // students have been promoted (ND1->ND2, HND1->HND2) or moved to nd_graduant/hnd_graduant,
+    // and their currentSessionId points to the newer session. Reconstruct the cohort from:
+    //   1. Students with results in any result batch of that session (e.g. First Semester 2025/2026)
+    //   2. Non-withdrawn students with enrollments in that session
+    //   3. Non-withdrawn students whose currentSessionId is still in that session
+    if (isHistoricalSession && targetSessionIds.length > 0) {
+      const cohortSet = new Set<number>();
+
+      const sessionBatches = await db.query.resultBatches.findMany({
+        where: inArray(resultBatches.academicSessionId, targetSessionIds),
+        columns: { id: true },
+      });
+      if (sessionBatches.length > 0) {
+        const batchIds = sessionBatches.map((b) => b.id);
+        const resStudents = await db
+          .selectDistinct({ studentId: studentResults.studentId })
+          .from(studentResults)
+          .where(inArray(studentResults.batchId, batchIds));
+        for (const r of resStudents) {
+          if (r.studentId) cohortSet.add(r.studentId);
+        }
+      }
+
+      const enrStudents = await db
+        .selectDistinct({ studentId: enrollments.studentId })
+        .from(enrollments)
+        .innerJoin(students, eq(enrollments.studentId, students.id))
+        .where(
+          and(
+            inArray(enrollments.sessionId, targetSessionIds),
+            sql`${students.status} != 'withdrawn'`
+          )
+        );
+      for (const e of enrStudents) {
+        if (e.studentId) cohortSet.add(e.studentId);
+      }
+
+      const currentSessStudents = await db
+        .select({ id: students.id })
+        .from(students)
+        .where(
+          and(
+            inArray(students.currentSessionId, targetSessionIds),
+            sql`${students.status} != 'withdrawn'`
+          )
+        );
+      for (const s of currentSessStudents) {
+        cohortSet.add(s.id);
+      }
+
+      historicalCohortIds = Array.from(cohortSet);
+    }
+
+    const queryConditions: any[] = [];
+
+    if (isHistoricalSession && historicalCohortIds !== null) {
+      // Restrict to the historical session's cohort (includes promoted active + nd_graduant/hnd_graduant)
+      queryConditions.push(
+        historicalCohortIds.length > 0
+          ? inArray(students.id, historicalCohortIds)
+          : eq(students.id, 0)
+      );
+    } else {
+      // Current session or unscoped query: only active students should appear
+      queryConditions.push(eq(students.status, "active" as any));
+      if (filters.sessionId && targetSessionIds.length > 0) {
+        queryConditions.push(inArray(students.currentSessionId, targetSessionIds));
+      }
+      if (filters.semester) {
+        queryConditions.push(eq(students.currentSemester, Number(filters.semester) as any));
+      }
+    }
+
+    // Scope filter: Programme / Department / Faculty / Enrolled Course
     if (filters.programmeId) {
       queryConditions.push(eq(students.programmeId, filters.programmeId));
     } else if (filters.departmentId) {
-      queryConditions.push(eq(students.deptId, filters.departmentId));
+      const deptProgs = await db.query.programmes.findMany({
+        where: eq(programmes.deptId, filters.departmentId),
+        columns: { id: true },
+      });
+      const progIds = deptProgs.map((p) => p.id);
+      queryConditions.push(
+        progIds.length > 0
+          ? or(eq(students.deptId, filters.departmentId), inArray(students.programmeId, progIds))
+          : eq(students.deptId, filters.departmentId)
+      );
     } else if (filters.facultyId) {
       const depts = await db.query.departments.findMany({
         where: eq(departments.facultyId, filters.facultyId),
         columns: { id: true },
       });
-      const deptIds = depts.map(d => d.id);
-      queryConditions.push(deptIds.length > 0 ? inArray(students.deptId, deptIds) : eq(students.id, 0));
-    } else if ((filters as any).enrolledCourseId) {
-        const enr = await db.query.enrollments.findMany({
-            where: and(
-                eq(enrollments.courseId, (filters as any).enrolledCourseId),
-                (filters as any).batchSessionId ? eq(enrollments.sessionId, (filters as any).batchSessionId) : undefined,
-                (filters as any).batchSemester ? eq(enrollments.semester, Number((filters as any).batchSemester)) : undefined
-            ),
-            columns: { studentId: true }
+      const deptIds = depts.map((d) => d.id);
+      if (deptIds.length > 0) {
+        const facProgs = await db.query.programmes.findMany({
+          where: inArray(programmes.deptId, deptIds),
+          columns: { id: true },
         });
-        const stIds = enr.filter(e => e.studentId !== null).map(e => e.studentId);
-        queryConditions.push(stIds.length > 0 ? inArray(students.id, stIds as number[]) : eq(students.id, 0));
-    }
-
-    // Explicit session/semester filter (for manual selection, not just batch context)
-    if (filters.sessionId) {
-      queryConditions.push(eq(students.currentSessionId, filters.sessionId));
-    }
-    if (filters.semester) {
-      queryConditions.push(eq(students.currentSemester, Number(filters.semester) as any));
+        const progIds = facProgs.map((p) => p.id);
+        queryConditions.push(
+          progIds.length > 0
+            ? or(inArray(students.deptId, deptIds), inArray(students.programmeId, progIds))
+            : inArray(students.deptId, deptIds)
+        );
+      } else {
+        queryConditions.push(eq(students.id, 0));
+      }
+    } else if ((filters as any).enrolledCourseId) {
+      const enrConditions: any[] = [eq(enrollments.courseId, (filters as any).enrolledCourseId)];
+      if (targetSessionIds.length > 0) {
+        enrConditions.push(inArray(enrollments.sessionId, targetSessionIds));
+      } else if ((filters as any).batchSessionId) {
+        enrConditions.push(eq(enrollments.sessionId, (filters as any).batchSessionId));
+      }
+      if ((filters as any).batchSemester) {
+        enrConditions.push(eq(enrollments.semester, Number((filters as any).batchSemester)));
+      }
+      const enr = await db.query.enrollments.findMany({
+        where: and(...enrConditions),
+        columns: { studentId: true },
+      });
+      const stIds = enr.filter((e) => e.studentId !== null).map((e) => e.studentId as number);
+      queryConditions.push(stIds.length > 0 ? inArray(students.id, stIds) : eq(students.id, 0));
     }
 
     // Level filter: ND1, ND2, HND1, HND2
@@ -1395,10 +1523,35 @@ export async function getResultTemplateStudents(filters: {
       const lvl = levelMap[filters.level];
       if (lvl) {
         queryConditions.push(eq(students.programmeType, lvl.programmeType as any));
-        queryConditions.push(eq(students.currentLevel, lvl.currentLevel));
-        // Exclude legacy placeholders without admissionYear when level is used without a broader scope — prevents 895-type rows leaking into ND1
-        if (!filters.sessionId && !filters.programmeId && !filters.departmentId && !filters.facultyId && !(filters as any).enrolledCourseId) {
-          queryConditions.push(sql`${students.admissionYear} IS NOT NULL`);
+        if (isHistoricalSession) {
+          // Map the student's level during the historical session from their post-transition state:
+          // - Level 1 in the past session -> now active (promoted to level 2, or still level 1 if unpromoted)
+          // - Level 2 in the past session -> now graduant/graduated (or still level 2 in that same session)
+          if (lvl.currentLevel === 1) {
+            queryConditions.push(
+              or(
+                and(eq(students.status, "active" as any), inArray(students.currentLevel, [1, 2])),
+                and(inArray(students.currentSessionId, targetSessionIds), eq(students.currentLevel, 1))
+              )
+            );
+          } else {
+            const graduantStatuses =
+              lvl.programmeType === "ND"
+                ? ["nd_graduant", "nd_graduated"]
+                : ["hnd_graduant", "hnd_graduated"];
+            queryConditions.push(
+              or(
+                inArray(students.status, graduantStatuses as any),
+                and(inArray(students.currentSessionId, targetSessionIds), eq(students.currentLevel, 2))
+              )
+            );
+          }
+        } else {
+          queryConditions.push(eq(students.currentLevel, lvl.currentLevel));
+          // Exclude legacy placeholders without admissionYear when level is used without a broader scope — prevents 895-type rows leaking into ND1
+          if (!filters.sessionId && !filters.programmeId && !filters.departmentId && !filters.facultyId && !(filters as any).enrolledCourseId) {
+            queryConditions.push(sql`${students.admissionYear} IS NOT NULL`);
+          }
         }
       }
     }
@@ -1429,6 +1582,8 @@ export async function getResultTemplateStudents(filters: {
       data: truncated ? rows.slice(0, MAX_ROWS) : rows,
       total: rows.length,
       truncated,
+      isHistoricalSession,
+      sessionName: targetSessionName,
     };
   } catch (e: any) {
     return { success: false, error: e.message };

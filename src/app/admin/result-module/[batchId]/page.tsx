@@ -110,6 +110,8 @@ export default function BatchDetailPage() {
   const [templateProgrammes, setTemplateProgrammes] = useState<any[]>([]);
   const [templateCount, setTemplateCount] = useState<number | null>(null);
   const [templateTruncated, setTemplateTruncated] = useState(false);
+  const [templateError, setTemplateError] = useState<string | null>(null);
+  const [templateHistoricalSession, setTemplateHistoricalSession] = useState<string | null>(null);
   const [templateLoading, setTemplateLoading] = useState(false);
   const [templateDownloading, setTemplateDownloading] = useState(false);
   const [templateIncludeName, setTemplateIncludeName] = useState(true);
@@ -553,31 +555,63 @@ export default function BatchDetailPage() {
     return f;
   }, [templateScope, templateFacultyId, templateDeptId, templateProgrammeId, templateEnrolledCourseId, templateLevel, templateSessionId, batch]);
 
+  const templateScopeNeedsSelection =
+    (templateScope === "faculty" && !templateFacultyId) ||
+    (templateScope === "department" && !templateDeptId) ||
+    (templateScope === "programme" && !templateProgrammeId) ||
+    (templateScope === "course" && !templateEnrolledCourseId);
+
   useEffect(() => {
     if (!showTemplateModal) return;
+    if (templateScopeNeedsSelection) {
+      setTemplateCount(null);
+      setTemplateTruncated(false);
+      setTemplateError(null);
+      setTemplateLoading(false);
+      return;
+    }
     let cancelled = false;
     const t = setTimeout(async () => {
       setTemplateLoading(true);
-      const res = await getResultTemplateStudents(templateFilters());
+      setTemplateError(null);
+      const res: any = await getResultTemplateStudents(templateFilters());
       if (cancelled) return;
-      setTemplateCount(res.total ?? null);
-      setTemplateTruncated(res.truncated ?? false);
+      if (res.success) {
+        setTemplateCount(res.total ?? 0);
+        setTemplateTruncated(res.truncated ?? false);
+        setTemplateHistoricalSession(res.isHistoricalSession ? (res.sessionName || batch?.academicSession?.name || null) : null);
+      } else {
+        setTemplateCount(null);
+        setTemplateError(res.error || "Failed to load template roster");
+      }
       setTemplateLoading(false);
     }, 300);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [showTemplateModal, templateFilters]);
+  }, [showTemplateModal, templateFilters, templateScopeNeedsSelection, batch]);
 
   function openTemplateModal() {
     setShowTemplateModal(true);
     setTemplateCount(null);
     setTemplateTruncated(false);
+    setTemplateError(null);
+    setTemplateHistoricalSession(null);
     Promise.all([getFacultiesList(), getDepartmentsList(), getProgrammesList()]).then(([f, d, p]) => {
       setTemplateFaculties(f.data || []);
       setTemplateDepartments(d.data || []);
       setTemplateProgrammes(p.data || []);
     });
-    // Fetch academic sessions for manual session filter
-    import("@/actions/portal").then(m => m.getAcademicSessions?.().then((r: any) => setAcademicSessions(r.data || r || [])).catch(()=>{}));
+    // Fetch academic sessions for manual session filter (dedupe by name so duplicate 2025/2026 rows don't confuse users)
+    import("@/actions/portal").then(m => m.getAcademicSessions?.().then((r: any) => {
+      const list = (r.data || r || []) as any[];
+      const seenNames = new Set<string>();
+      const deduped = list.filter((s: any) => {
+        const key = String(s.name || "").trim();
+        if (!key || seenNames.has(key)) return false;
+        seenNames.add(key);
+        return true;
+      });
+      setAcademicSessions(deduped);
+    }).catch(()=>{}));
   }
 
   function closeTemplateModal() {
@@ -590,12 +624,18 @@ export default function BatchDetailPage() {
     setTemplateFacultyId("");
     setTemplateDeptId("");
     setTemplateProgrammeId("");
+    setTemplateEnrolledCourseId("");
     setTemplateLevel("");
     setTemplateSessionId("");
     setTemplateCount(null);
+    setTemplateError(null);
+    setTemplateHistoricalSession(null);
   }
 
   async function handleDownloadTemplate() {
+    if (templateScopeNeedsSelection) {
+      return alert(`Please choose a ${templateScope} before downloading.`);
+    }
     setTemplateDownloading(true);
     const res = await getResultTemplateStudents(templateFilters());
     setTemplateDownloading(false);
@@ -617,13 +657,30 @@ export default function BatchDetailPage() {
       }),
     });
 
+    // Build descriptive filename
+    const slug = (str: string) => str.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_|_$/g, "");
+    const parts = ["results_template"];
+    if (batch?.academicSession?.name) parts.push(slug(batch.academicSession.name));
+    if (batch?.semester) parts.push(`sem${batch.semester}`);
+    if (templateScope === "faculty" && templateFacultyId) {
+      const f = templateFaculties.find(x => String(x.id) === templateFacultyId);
+      if (f?.name) parts.push(slug(f.name));
+    } else if (templateScope === "department" && templateDeptId) {
+      const d = templateDepartments.find(x => String(x.id) === templateDeptId);
+      if (d?.name) parts.push(slug(d.name));
+    } else if (templateScope === "programme" && templateProgrammeId) {
+      const p = templateProgrammes.find(x => String(x.id) === templateProgrammeId);
+      if (p?.name) parts.push(slug(p.name));
+    }
+    if (templateLevel) parts.push(templateLevel);
+
     // Prepend BOM so Excel / Google Sheets opens the file with correct UTF-8 encoding
     const BOM = "\uFEFF";
     const blob = new Blob([BOM + csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "results_template.csv";
+    a.download = `${parts.join("_")}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     setShowTemplateModal(false);
@@ -1286,20 +1343,22 @@ export default function BatchDetailPage() {
                             <div>
                               <label className="text-xs font-bold text-slate-500 uppercase">Level Filter</label>
                               <select value={templateLevel} onChange={e => setTemplateLevel(e.target.value)}
-                                className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-400">
-                                <option value="">All Levels</option>
-                                <option value="ND1">ND 1</option>
-                                <option value="ND2">ND 2</option>
-                                <option value="HND1">HND 1</option>
-                                <option value="HND2">HND 2</option>
+                                className="mt-1 w-full bg-slate-800 border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-400">
+                                <option value="" className="bg-slate-900 text-white">All Levels</option>
+                                <option value="ND1" className="bg-slate-900 text-white">ND 1</option>
+                                <option value="ND2" className="bg-slate-900 text-white">ND 2</option>
+                                <option value="HND1" className="bg-slate-900 text-white">HND 1</option>
+                                <option value="HND2" className="bg-slate-900 text-white">HND 2</option>
                               </select>
                             </div>
                             <div>
                               <label className="text-xs font-bold text-slate-500 uppercase">Session (optional)</label>
                               <select value={templateSessionId} onChange={e => setTemplateSessionId(e.target.value)}
-                                className="mt-1 w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-400">
-                                <option value="">All Sessions</option>
-                                {academicSessions.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                                className="mt-1 w-full bg-slate-800 border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-400">
+                                <option value="" className="bg-slate-900 text-white">
+                                  {batch?.academicSession?.name ? `Batch Default (${batch.academicSession.name})` : "All Sessions"}
+                                </option>
+                                {academicSessions.map(s => <option key={s.id} value={s.id} className="bg-slate-900 text-white">{s.name}</option>)}
                               </select>
                             </div>
                           </div>
@@ -1312,40 +1371,52 @@ export default function BatchDetailPage() {
                                 </label>
                                 {templateScope === "faculty" && (
                                   <select value={templateFacultyId} onChange={e => setTemplateFacultyId(e.target.value)}
-                                    className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-400">
-                                    <option value="">-- Choose Faculty --</option>
-                                    {templateFaculties.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+                                    className="w-full bg-slate-800 border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-400">
+                                    <option value="" className="bg-slate-900 text-white">-- Choose Faculty --</option>
+                                    {templateFaculties.map(f => <option key={f.id} value={f.id} className="bg-slate-900 text-white">{f.name}</option>)}
                                   </select>
                                 )}
                                 {templateScope === "department" && (
                                   <select value={templateDeptId} onChange={e => setTemplateDeptId(e.target.value)}
-                                    className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-400">
-                                    <option value="">-- Choose Department --</option>
-                                    {templateDepartments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                                    className="w-full bg-slate-800 border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-400">
+                                    <option value="" className="bg-slate-900 text-white">-- Choose Department --</option>
+                                    {templateDepartments.map(d => <option key={d.id} value={d.id} className="bg-slate-900 text-white">{d.name}</option>)}
                                   </select>
                                 )}
                                 {templateScope === "programme" && (
                                   <select value={templateProgrammeId} onChange={e => setTemplateProgrammeId(e.target.value)}
-                                    className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-400">
-                                    <option value="">-- Choose Programme --</option>
-                                    {templateProgrammes.map(p => <option key={p.id} value={p.id}>{p.name}{p.department?.name ? ` (${p.department.name})` : ""}</option>)}
+                                    className="w-full bg-slate-800 border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-400">
+                                    <option value="" className="bg-slate-900 text-white">-- Choose Programme --</option>
+                                    {templateProgrammes.map(p => <option key={p.id} value={p.id} className="bg-slate-900 text-white">{p.name}{p.department?.name ? ` (${p.department.name})` : ""}</option>)}
                                   </select>
                                 )}
                                 {templateScope === "course" && (
                                   <select value={templateEnrolledCourseId} onChange={e => setTemplateEnrolledCourseId(e.target.value)}
-                                    className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-400">
-                                    <option value="">-- Choose Course --</option>
-                                    {courses.map((c: any) => <option key={c.id} value={c.id}>{c.code} - {c.name}</option>)}
+                                    className="w-full bg-slate-800 border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-400">
+                                    <option value="" className="bg-slate-900 text-white">-- Choose Course --</option>
+                                    {courses.map((c: any) => <option key={c.id} value={c.id} className="bg-slate-900 text-white">{c.code} - {c.name}</option>)}
                                   </select>
                                 )}
                               </div>
                             </div>
                           )}
 
+                          {templateHistoricalSession && (
+                            <p className="text-xs text-blue-300/90 border border-blue-500/20 bg-blue-500/10 rounded-lg px-3 py-2">
+                              Using <strong>{templateHistoricalSession}</strong> cohort (includes promoted &amp; graduant students from First Semester {templateHistoricalSession}).
+                            </p>
+                          )}
+
+                          {templateError && (
+                            <p className="text-xs text-rose-300 border border-rose-500/20 bg-rose-500/10 rounded-lg px-3 py-2">
+                              {templateError}
+                            </p>
+                          )}
+
                           <div className="bg-white/5 border border-white/10 rounded-lg px-4 py-3 flex items-center justify-between">
                             <span className="text-xs text-slate-400 font-semibold uppercase tracking-wide">Students in template</span>
                             <span className="text-sm font-bold text-white">
-                              {templateLoading ? <Loader2 className="w-4 h-4 animate-spin text-blue-400" /> : templateCount === null ? "—" : templateCount.toLocaleString()}
+                              {templateLoading ? <Loader2 className="w-4 h-4 animate-spin text-blue-400" /> : templateScopeNeedsSelection ? `Select a ${templateScope}` : templateCount === null ? "—" : templateCount.toLocaleString()}
                             </span>
                           </div>
                           {templateTruncated && (
@@ -1414,7 +1485,7 @@ export default function BatchDetailPage() {
                             )}
                           </div>
 
-                          <button type="button" onClick={handleDownloadTemplate} disabled={templateLoading || (templateCount !== null && templateCount === 0)}
+                          <button type="button" onClick={handleDownloadTemplate} disabled={templateLoading || templateScopeNeedsSelection || (templateCount !== null && templateCount === 0)}
                             className="w-full py-2.5 rounded-xl bg-gradient-to-r from-blue-500 to-indigo-600 text-white text-sm font-semibold disabled:opacity-60 flex items-center justify-center gap-2 hover:opacity-90 transition-opacity">
                             {templateDownloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileUp className="w-4 h-4" />}
                             Download Template ({templateCount === null ? "…" : templateCount.toLocaleString()} students)

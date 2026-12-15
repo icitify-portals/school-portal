@@ -216,6 +216,7 @@ export async function setAdmissionPortalClosureAction(
     revalidatePath("/admin/registrar");
     revalidatePath("/admission");
     revalidatePath("/applicant");
+    revalidatePath("/admin/admission");
     revalidatePath("/admin/admission/forms");
 
     return { success: true, isClosed, closedMessage: message };

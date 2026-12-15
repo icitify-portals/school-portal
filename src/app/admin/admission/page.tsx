@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { getAdmissionV2Stats, getAdmissionAcademicUnits } from "@/actions/admission_v2";
+import { getRegistrarAdmissionOverview } from "@/actions/registrar-admission";
+import { RegistrarAdmissionControl } from "@/components/registrar/RegistrarAdmissionControl";
 import MatriculatedLettersBoard from "@/components/admissions/MatriculatedLettersBoard";
 
 export default function AdminAdmissionDashboard() {
@@ -30,6 +32,7 @@ export default function AdminAdmissionDashboard() {
 
     const [departments, setDepartments] = useState<any[]>([]);
     const [programmes, setProgrammes] = useState<any[]>([]);
+    const [admissionOverview, setAdmissionOverview] = useState<Awaited<ReturnType<typeof getRegistrarAdmissionOverview>> | null>(null);
 
     useEffect(() => {
         fetchStats();
@@ -38,6 +41,9 @@ export default function AdminAdmissionDashboard() {
                 setDepartments(res.departments || []);
                 setProgrammes(res.programmes || []);
             }
+        }).catch(() => {});
+        getRegistrarAdmissionOverview().then((res) => {
+            if (res?.success) setAdmissionOverview(res);
         }).catch(() => {});
     }, []);
 
@@ -91,6 +97,14 @@ export default function AdminAdmissionDashboard() {
                         </Link>
                     </div>
                 </div>
+
+                {/* Admin Admission Open / Close & Window Control */}
+                {admissionOverview && (
+                    <RegistrarAdmissionControl
+                        initialPortalStatus={admissionOverview.portalStatus}
+                        initialTemplates={admissionOverview.templates}
+                    />
+                )}
 
                 {/* Filter Controls Row */}
                 <div className="p-6 bg-white/70 backdrop-blur-3xl rounded-[2.5rem] border border-white/50 shadow-xl flex flex-wrap items-center gap-4">
