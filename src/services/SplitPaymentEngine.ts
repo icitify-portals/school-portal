@@ -437,7 +437,12 @@ export class AlatpayAdapter implements PaymentGatewayAdapter {
         const payerFirstName = (nameParts[0] || (typeof meta?.payerFirstName === 'string' ? meta.payerFirstName.trim() : '') || 'Student');
         const payerLastName = (nameParts.slice(1).join(' ') || (typeof meta?.payerLastName === 'string' ? meta.payerLastName.trim() : '') || payerFirstName || 'Payer');
         const payerPhone = (typeof meta?.payerPhone === 'string' ? meta.payerPhone.trim() : '') || (typeof meta?.phone === 'string' ? meta.phone.trim() : '');
-        const description = meta?.description || 'School Portal Payment';
+        const rawDescription = meta?.description || 'School Portal Payment';
+        // Strip parentheses/special characters that can trigger ALATPay's Azure WAF 403 on Bank Transfer
+        const description = String(rawDescription)
+            .replace(/[()[\]{}<>'"`;\\]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim() || 'School Portal Payment';
 
         let sessionStr = meta?.session;
         if (!sessionStr) {

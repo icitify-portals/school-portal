@@ -141,6 +141,12 @@ export function AlatpayInlineCheckout({
                     ? normalizedPhone
                     : "08012345678";
                 const cleanAmount = Math.round(amount * 100) / 100;
+                // Sanitize description/purpose so repeated parentheses or special characters
+                // (e.g. "2026/2027 Admission Fees (v2) (v2)") never trip ALATPay's Azure WAF (403 HTML).
+                const cleanDescription = (description || "School Portal Payment")
+                    .replace(/[()[\]{}<>'"`;\\]/g, " ")
+                    .replace(/\s+/g, " ")
+                    .trim() || "School Portal Payment";
 
                 const handleApproved = (response: any) => {
                     if (hasCompletedRef.current) return;
@@ -161,7 +167,7 @@ export function AlatpayInlineCheckout({
                     lastName: cleanLastName,
                     phone: cleanPhone,
                     metadata: JSON.stringify({
-                        payment_purpose: description || "School Portal Payment",
+                        payment_purpose: cleanDescription,
                         session: session || "2025/2026",
                         user_email: cleanEmail,
                         reference,
