@@ -35,7 +35,7 @@ import {
     admissionApplicationsV2,
     admissionFormTemplates
 } from "@/db/schema";
-import { eq, and, desc, sql, inArray, gte, lte, ne, sum, or } from "drizzle-orm";
+import { eq, and, desc, sql, inArray, gte, lte, ne, sum, or, isNull } from "drizzle-orm";
 import { revalidatePath, unstable_cache } from "next/cache";
 import { auth } from "@/auth";
 import { hasRole, hasPermission } from "@/lib/rbac";
@@ -1940,15 +1940,28 @@ export async function getMyReceipts(): Promise<{ success: boolean; data: Unified
         if (!sessionUserId) return { success: false, data: [], error: "Unauthorized" };
 
         const items: UnifiedReceiptItem[] = [];
+        const seenRefs = new Set<string>();
+        const pushUnique = (item: UnifiedReceiptItem) => {
+            const normRef = String(item.reference || "").trim().toUpperCase();
+            if (normRef && seenRefs.has(`ref:${normRef}`)) {
+                return;
+            }
+            if (normRef) {
+                seenRefs.add(`ref:${normRef}`);
+            }
+            items.push(item);
+        };
 
-        // 1. Student ledger transactions (school fees, print fees, wallet debits)
-        const [studentRow] = await db.select({ id: students.id }).from(students).where(eq(students.userId, sessionUserId)).limit(1);
-        if (studentRow) {
+        // 1. Student ledger transactions across ALL student records owned by this user
+        //    (school fees, processing fees, ICT/incidental fees, print fees, wallet debits)
+        const studentRows = await db.select({ id: students.id }).from(students).where(eq(students.userId, sessionUserId));
+        const studentIds = studentRows.map(r => r.id);
+        if (studentIds.length > 0) {
             const txs = await db.select().from(transactions)
-                .where(and(eq(transactions.studentId, studentRow.id), eq(transactions.status, 'completed')))
+                .where(and(inArray(transactions.studentId, studentIds), eq(transactions.status, 'completed')))
                 .orderBy(desc(transactions.createdAt));
             for (const t of txs) {
-                items.push({
+                pushUnique({
                     key: `tx-${t.id}`,
                     kind: 'student_transaction',
                     date: (t.createdAt as any)?.toISOString?.() || String(t.createdAt),
@@ -1961,19 +1974,19 @@ export async function getMyReceipts(): Promise<{ success: boolean; data: Unified
             }
         }
 
-        // 2. Online payments + wallet top-ups (excludes legacy migrations)
+        // 2. Online payments + wallet top-ups (excludes legacy migrations; handles NULL payment_method safely)
         const pts = await db.select().from(payment_transactions)
             .where(and(
                 eq(payment_transactions.userId, sessionUserId),
-                ne(payment_transactions.paymentMethod, 'legacy'),
+                or(isNull(payment_transactions.paymentMethod), ne(payment_transactions.paymentMethod, 'legacy')),
+                sql`COALESCE(${payment_transactions.transactionType}, '') NOT LIKE 'Legacy %'`,
                 ne(payment_transactions.status, 'pending'),
                 ne(payment_transactions.status, 'failed')
             ))
             .orderBy(desc(payment_transactions.createdAt));
         for (const pt of pts) {
-            const meta: any = pt.metadata ? (typeof pt.metadata === 'string' ? JSON.parse(pt.metadata) : pt.metadata) : {};
             const isTopup = pt.transactionType === 'wallet_topup';
-            items.push({
+            pushUnique({
                 key: `pt-${pt.id}`,
                 kind: isTopup ? 'wallet_topup' : 'online_payment',
                 date: (pt.createdAt as any)?.toISOString?.() || String(pt.createdAt),
@@ -1983,10 +1996,12 @@ export async function getMyReceipts(): Promise<{ success: boolean; data: Unified
                 status: pt.status || "completed",
                 receiptUrl: `/finance/receipt/${pt.id}`,
             });
-            void meta;
         }
 
-        // 3. Applicant fees (application, processing, acceptance + ID card)
+        // 3. Applicant fees (application, processing, acceptance + ID card) linked by applicantId or studentId
+        const appWhere = studentIds.length > 0
+            ? or(eq(admissionApplicationsV2.applicantId, sessionUserId), inArray(admissionApplicationsV2.studentId, studentIds))
+            : eq(admissionApplicationsV2.applicantId, sessionUserId);
         const apps = await db.select({
             id: admissionApplicationsV2.id,
             applicationNumber: admissionApplicationsV2.applicationNumber,
@@ -2006,13 +2021,13 @@ export async function getMyReceipts(): Promise<{ success: boolean; data: Unified
         })
             .from(admissionApplicationsV2)
             .innerJoin(admissionFormTemplates, eq(admissionApplicationsV2.templateId, admissionFormTemplates.id))
-            .where(eq(admissionApplicationsV2.applicantId, sessionUserId))
+            .where(appWhere)
             .orderBy(desc(admissionApplicationsV2.updatedAt));
         for (const app of apps) {
             const paidAt = (app.updatedAt as any)?.toISOString?.() || String(app.updatedAt || app.appliedAt);
             const appNo = app.applicationNumber || `APP-${app.id}`;
             if (app.paymentStatus === 'paid') {
-                items.push({
+                pushUnique({
                     key: `app-${app.id}-application`,
                     kind: 'application_fee',
                     date: paidAt,
@@ -2024,7 +2039,7 @@ export async function getMyReceipts(): Promise<{ success: boolean; data: Unified
                 });
             }
             if (app.processingFeeStatus === 'paid') {
-                items.push({
+                pushUnique({
                     key: `app-${app.id}-processing`,
                     kind: 'processing_fee',
                     date: paidAt,
@@ -2036,7 +2051,7 @@ export async function getMyReceipts(): Promise<{ success: boolean; data: Unified
                 });
             }
             if ((app as any).acceptancePaymentStatus === 'paid') {
-                items.push({
+                pushUnique({
                     key: `app-${app.id}-acceptance`,
                     kind: 'acceptance_fee',
                     date: paidAt,
@@ -3826,7 +3841,8 @@ export async function getStudentPaymentHistory(userId: number, studentId: number
             .from(payment_transactions)
             .where(and(
                 eq(payment_transactions.userId, userId),
-                ne(payment_transactions.paymentMethod, 'legacy')
+                or(isNull(payment_transactions.paymentMethod), ne(payment_transactions.paymentMethod, 'legacy')),
+                sql`COALESCE(${payment_transactions.transactionType}, '') NOT LIKE 'Legacy %'`
             ))
             .orderBy(desc(payment_transactions.createdAt));
 

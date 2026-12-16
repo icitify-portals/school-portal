@@ -6,14 +6,12 @@ import { Button } from "@/components/ui/button";
 import { getMyReceipts } from "@/actions/bursary";
 import ReceiptCenter from "@/components/finance/ReceiptCenter";
 
-const STUDENT_KINDS = new Set(['student_transaction', 'wallet_topup', 'online_payment']);
-
 export default async function StudentReceiptsPage() {
     const session = await auth();
     if (!session?.user) redirect('/login');
 
     const res = await getMyReceipts().catch(() => ({ success: false as const, data: [] }));
-    const items = (res.data || []).filter(i => STUDENT_KINDS.has(i.kind));
+    const items = res.data || [];
 
     return (
         <div className="p-8 w-full max-w-5xl mx-auto space-y-8 animate-in fade-in duration-500">
