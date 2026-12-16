@@ -46,7 +46,7 @@ export default function AdvancedCourseRegistrationPortal() {
     try {
       const profileRes = await getStudentProfileStatus();
       if (!profileRes.success || !profileRes.profile) {
-        setError("Unable to load student profile.");
+        setError(profileRes.error || "Unable to load student profile.");
         setLoading(false);
         return;
       }
@@ -247,10 +247,33 @@ export default function AdvancedCourseRegistrationPortal() {
     }
   };
 
-  if (loading || !studentCtx) {
+  if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
         <Loader2 className="w-10 h-10 animate-spin text-indigo-500" />
+      </div>
+    );
+  }
+
+  if (!studentCtx) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
+        <div className="max-w-md w-full bg-white border border-rose-200 rounded-3xl p-8 shadow-xl text-center space-y-4">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
+            <AlertCircle className="w-7 h-7" />
+          </div>
+          <h2 className="text-xl font-black text-slate-900">Unable to Load Course Registration</h2>
+          <p className="text-sm text-slate-600">
+            {error || "Your student profile or active academic session could not be loaded. Please try again or contact the registrar."}
+          </p>
+          <button
+            onClick={() => { setError(null); initContext(); }}
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition-colors"
+          >
+            <RefreshCw className="w-4 h-4" />
+            Retry
+          </button>
+        </div>
       </div>
     );
   }
