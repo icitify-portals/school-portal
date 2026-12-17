@@ -41,7 +41,7 @@ export async function createExam(data: {
   externalAccessCode?: string;
 }) {
   try {
-    const allowed = await hasPermission("cbt.manage") || await hasRole("admin") || await hasRole("superadmin") || await hasRole("academic_registrar");
+    const allowed = await hasPermission("cbt.manage") || await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager", "academic_registrar"]);
     if (!allowed) return { success: false, error: "Unauthorized" };
 
     const [result] = await db.insert(unifiedExams).values({
@@ -99,7 +99,7 @@ export async function updateExam(examId: number, data: Partial<{
   resultsReleased: boolean;
 }>) {
   try {
-    const allowed = await hasPermission("cbt.manage") || await hasRole("admin") || await hasRole("superadmin");
+    const allowed = await hasPermission("cbt.manage") || await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]);
     if (!allowed) return { success: false, error: "Unauthorized" };
 
     const updateData: any = { ...data };
@@ -162,7 +162,7 @@ export async function addExamQuestion(examId: number, data: {
   bankQuestionId?: number;
 }) {
   try {
-    const allowed = await hasPermission("cbt.manage") || await hasRole("admin") || await hasRole("superadmin");
+    const allowed = await hasPermission("cbt.manage") || await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]);
     if (!allowed) return { success: false, error: "Unauthorized" };
 
     // Get current max order
@@ -195,7 +195,7 @@ export async function addExamQuestion(examId: number, data: {
 
 export async function deleteExamQuestion(questionId: number) {
   try {
-    const allowed = await hasPermission("cbt.manage") || await hasRole("admin") || await hasRole("superadmin");
+    const allowed = await hasPermission("cbt.manage") || await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]);
     if (!allowed) return { success: false, error: "Unauthorized" };
 
     await db.delete(unifiedExamQuestions).where(eq(unifiedExamQuestions.id, questionId));
@@ -212,7 +212,7 @@ export async function deleteExamQuestion(questionId: number) {
 
 export async function createGlobalQuestionBank(data: { name: string; description?: string; tags?: string[] }) {
   try {
-    const allowed = await hasPermission("cbt.manage") || await hasRole("admin") || await hasRole("superadmin");
+    const allowed = await hasPermission("cbt.manage") || await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]);
     if (!allowed) return { success: false, error: "Unauthorized" };
 
     const [result] = await db.insert(globalQuestionBanks).values({
@@ -248,7 +248,7 @@ export async function addBankQuestion(bankId: number, data: {
   imagePath?: string;
 }) {
   try {
-    const allowed = await hasPermission("cbt.manage") || await hasRole("admin") || await hasRole("superadmin");
+    const allowed = await hasPermission("cbt.manage") || await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]);
     if (!allowed) return { success: false, error: "Unauthorized" };
 
     const [result] = await db.insert(bankQuestions).values({
@@ -290,7 +290,7 @@ export async function bulkAddBankQuestions(bankId: number, questions: Array<{
   tags?: string[];
 }>) {
   try {
-    const allowed = await hasPermission("cbt.manage") || await hasRole("admin") || await hasRole("superadmin");
+    const allowed = await hasPermission("cbt.manage") || await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]);
     if (!allowed) return { success: false, error: "Unauthorized" };
 
     const values = questions.map(q => ({
@@ -723,7 +723,7 @@ export async function assignToExam(examId: number, taker: {
   externalCandidateId?: string;
 }) {
   try {
-    const allowed = await hasPermission("cbt.manage") || await hasRole("admin") || await hasRole("superadmin");
+    const allowed = await hasPermission("cbt.manage") || await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]);
     if (!allowed) return { success: false, error: "Unauthorized" };
 
     // Check if already assigned
@@ -754,7 +754,7 @@ export async function assignToExam(examId: number, taker: {
 
 export async function assignStudentsByFilter(examId: number, filters: { studyMode?: string; level?: string }) {
   try {
-    const allowed = await hasPermission("cbt.manage") || await hasRole("admin") || await hasRole("superadmin");
+    const allowed = await hasPermission("cbt.manage") || await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]);
     if (!allowed) return { success: false, error: "Unauthorized" };
 
     const { students } = await import("@/db/schema");
@@ -852,8 +852,45 @@ export async function getStudentExams(userId: number) {
     .from(unifiedExams)
     .where(and(eq(unifiedExams.contextType, 'standalone'), eq(unifiedExams.requireAssignment, false), eq(unifiedExams.isActive, true)));
 
+    // Get course-linked exams for courses the student is enrolled or registered in (when requireAssignment is false)
+    let courseExams: typeof assigned = [];
+    try {
+      const { students, enrollments, studentCourseRegistrations } = await import("@/db/schema");
+      const stuRows = await db.select({ id: students.id }).from(students).where(eq(students.userId, userId));
+      const studentIds = stuRows.map(s => s.id);
+      if (studentIds.length > 0) {
+        const [enrRows, regRows] = await Promise.all([
+          db.select({ courseId: enrollments.courseId }).from(enrollments).where(inArray(enrollments.studentId, studentIds)),
+          db.select({ courseId: studentCourseRegistrations.courseId }).from(studentCourseRegistrations).where(inArray(studentCourseRegistrations.studentId, studentIds)),
+        ]);
+        const courseIds = Array.from(new Set([
+          ...enrRows.map(r => r.courseId),
+          ...regRows.map(r => r.courseId),
+        ].filter((id): id is number => Boolean(id))));
+
+        if (courseIds.length > 0) {
+          courseExams = await db.select({
+            id: unifiedExams.id,
+            title: unifiedExams.title,
+            description: unifiedExams.description,
+            durationMinutes: unifiedExams.durationMinutes,
+            totalMarks: unifiedExams.totalMarks,
+            contextType: unifiedExams.contextType,
+            isActive: unifiedExams.isActive,
+          })
+          .from(unifiedExams)
+          .where(and(
+            eq(unifiedExams.contextType, 'course'),
+            eq(unifiedExams.requireAssignment, false),
+            eq(unifiedExams.isActive, true),
+            inArray(unifiedExams.courseId, courseIds)
+          ));
+        }
+      }
+    } catch {}
+
     // Combine and deduplicate
-    const all = [...assigned, ...standalone];
+    const all = [...assigned, ...courseExams, ...standalone];
     const unique = Array.from(new Map(all.map(item => [item.id, item])).values());
     
     return unique;
@@ -882,7 +919,7 @@ export async function getExamsByContext(contextType: string, filters?: { courseI
 
 export async function grantExamExtraTime(attemptId: number, mins: number) {
   try {
-    const allowed = await hasPermission("cbt.manage") || await hasRole("admin") || await hasRole("superadmin");
+    const allowed = await hasPermission("cbt.manage") || await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]);
     if (!allowed) return { success: false, error: "Unauthorized" };
 
     const attempts = await db.select().from(unifiedExamAttempts)
@@ -905,7 +942,7 @@ export async function removeFromExam(examId: number, taker: {
   externalCandidateId?: string;
 }) {
   try {
-    const allowed = await hasPermission("cbt.manage") || await hasRole("admin") || await hasRole("superadmin");
+    const allowed = await hasPermission("cbt.manage") || await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]);
     if (!allowed) return { success: false, error: "Unauthorized" };
 
     const conditions = [eq(unifiedExamAssignments.examId, examId)];

@@ -177,6 +177,7 @@ export const courses = mysqlTable('courses', {
   xpMultiplier: decimal('xp_multiplier', { precision: 3, scale: 2 }).default('1.00'),
   isGroupSubject: boolean('is_group_subject').default(false),
   parentCourseId: int('parent_course_id'), // Self-reference for Grouped Subjects
+  isElearning: boolean('is_elearning').default(false),
 });
 
 export const courseComponents = mysqlTable('course_components', {

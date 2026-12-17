@@ -105,6 +105,7 @@ const studentMenuItems: MenuItem[] = [
         name: "E-Learning & ITS",
         icon: BrainCircuit,
         subItems: [
+            { name: "My E-Learning Classroom", href: "/student/elearning" },
             { name: "CBT Center", href: "/student/cbt" },
             { name: "CBT Guide", href: "/student/cbt/guide" },
             { name: "SmartBooks", href: "/student/smartbooks", module: "its" },
@@ -239,6 +240,7 @@ const adminMenuItems: MenuItem[] = [
         icon: BookOpen,
         module: "lms", // Assuming LMS is part of this or separate
         subItems: [
+            { name: "E-Learning Hub", href: "/admin/elearning" },
             { name: "Add/Drop Approvals", href: "/admin/students/add-drop" },
             { name: "Registration Approvals", href: "/admin/courses/approvals" },
             { name: "CBT Assessments", href: "/admin/cbt" },
@@ -803,6 +805,17 @@ export function Sidebar({ enabledModules = {}, mobileOpen = false, onClose }: {
                         { name: "Identity Center", href: "/admin/identity" },
                         { name: "User Manager", href: "/admin/users" },
                         { name: "Password Reset Centre", href: "/admin/security/password-reset" },
+                    ]
+                },
+                {
+                    name: "E-Learning & CBT",
+                    icon: BookOpen,
+                    subItems: [
+                        { name: "E-Learning Hub", href: "/admin/elearning" },
+                        { name: "Manage Courses", href: "/admin/courses" },
+                        { name: "CBT Assessments", href: "/admin/cbt" },
+                        { name: "CBT Quiz Editor", href: "/admin/cbt/editor" },
+                        { name: "CBT Results", href: "/admin/cbt/results" },
                     ]
                 },
                 {

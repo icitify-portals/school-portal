@@ -57,7 +57,7 @@ export async function getCourses() {
         }));
 
         const session = await auth();
-        const isAdmin = await hasRole(["admin", "superadmin"]) || await hasPermission("academic.courses.manage");
+        const isAdmin = await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]) || await hasPermission("academic.courses.manage");
         
         if (!isAdmin && await hasRole("hod") && session?.user?.id) {
             const [staffProfile] = await db.select().from(staffProfiles).where(eq(staffProfiles.userId, Number(session.user.id))).limit(1);
@@ -85,10 +85,11 @@ export async function createCourse(data: {
     countsForCgpa?: boolean;
     isGroupSubject?: boolean;
     parentCourseId?: number | null;
+    isElearning?: boolean;
 }) {
     try {
         const session = await auth();
-        const isAdmin = await hasRole(["admin", "superadmin"]) || await hasPermission("academic.courses.manage");
+        const isAdmin = await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]) || await hasPermission("academic.courses.manage");
         let allowed = isAdmin;
 
         if (!allowed && await hasRole("hod") && session?.user?.id) {
@@ -104,6 +105,7 @@ export async function createCourse(data: {
             countsForCgpa: data.countsForCgpa ?? true,
             isGroupSubject: data.isGroupSubject || false,
             parentCourseId: data.parentCourseId || null,
+            isElearning: data.isElearning ?? false,
         });
         try { const { logTranscriptActivity } = await import("@/actions/result-module"); await logTranscriptActivity({ action: "create_course", targetType: "course", targetId: result.insertId, targetLabel: data.code, details: { name: data.name, code: data.code } }); } catch {}
         revalidatePath("/admin/courses");
@@ -126,7 +128,7 @@ capacity?: number | null;
 }) {
     try {
         const session = await auth();
-        const isAdmin = await hasRole(["admin", "superadmin"]) || await hasPermission("academic.courses.manage");
+        const isAdmin = await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]) || await hasPermission("academic.courses.manage");
         let allowed = isAdmin;
 
         if (!allowed && await hasRole(["hod"]) && session?.user?.id) {
@@ -175,7 +177,7 @@ capacity?: number | null;
 }) {
     try {
         const session = await auth();
-        const isAdmin = await hasRole(["admin", "superadmin"]) || await hasPermission("academic.courses.manage");
+        const isAdmin = await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]) || await hasPermission("academic.courses.manage");
         let allowed = isAdmin;
 
         if (!allowed && await hasRole(["hod"]) && session?.user?.id) {
@@ -209,7 +211,7 @@ capacity?: number | null;
 export async function removeCourseFromDepartment(courseId: number, deptId: number, semester: "1" | "2", level: number) {
     try {
         const session = await auth();
-        const isAdmin = await hasRole(["admin", "superadmin"]) || await hasPermission("academic.courses.manage");
+        const isAdmin = await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]) || await hasPermission("academic.courses.manage");
         let allowed = isAdmin;
 
         if (!allowed && await hasRole("hod") && session?.user?.id) {
@@ -239,7 +241,7 @@ export async function removeCourseFromDepartment(courseId: number, deptId: numbe
 export async function addPrerequisite(courseId: number, prerequisiteId: number) {
     try {
         const session = await auth();
-        const isAdmin = await hasRole(["admin", "superadmin"]) || await hasPermission("academic.courses.manage");
+        const isAdmin = await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]) || await hasPermission("academic.courses.manage");
         let allowed = isAdmin;
 
         if (!allowed && await hasRole("hod") && session?.user?.id) {
@@ -264,7 +266,7 @@ export async function addPrerequisite(courseId: number, prerequisiteId: number) 
 export async function removePrerequisite(courseId: number, prerequisiteId: number) {
     try {
         const session = await auth();
-        const isAdmin = await hasRole(["admin", "superadmin"]) || await hasPermission("academic.courses.manage");
+        const isAdmin = await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]) || await hasPermission("academic.courses.manage");
         let allowed = isAdmin;
 
         if (!allowed && await hasRole("hod") && session?.user?.id) {
@@ -291,7 +293,7 @@ export async function removePrerequisite(courseId: number, prerequisiteId: numbe
 export async function updateCourse(id: number, data: any) {
     try {
         const session = await auth();
-        const isAdmin = await hasRole(["admin", "superadmin"]) || await hasPermission("academic.courses.manage");
+        const isAdmin = await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]) || await hasPermission("academic.courses.manage");
         let allowed = isAdmin;
 
         if (!allowed && await hasRole("hod") && session?.user?.id) {
@@ -317,7 +319,7 @@ export async function updateCourse(id: number, data: any) {
 export async function deleteCourse(id: number) {
     try {
         const session = await auth();
-        const isAdmin = await hasRole(["admin", "superadmin"]) || await hasPermission("academic.courses.manage");
+        const isAdmin = await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]) || await hasPermission("academic.courses.manage");
         let allowed = isAdmin;
 
         if (!allowed && await hasRole("hod") && session?.user?.id) {
@@ -343,7 +345,7 @@ export async function deleteCourse(id: number) {
 
 export async function bulkImportCourses(data: any[]) {
     try {
-        const allowed = await hasPermission("academic.courses.manage") || await hasRole("admin") || await hasRole("superadmin");
+        const allowed = await hasPermission("academic.courses.manage") || await hasRole(["admin", "superadmin", "icitify_dev", "ict_manager"]);
         if (!allowed) return { success: false, error: "Unauthorized: Insufficient permissions to import courses" };
 
         await db.transaction(async (tx) => {

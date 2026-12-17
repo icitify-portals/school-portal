@@ -37,7 +37,8 @@ export class CourseRegistrationService {
             deptId: students.deptId,
             level: students.currentLevel,
             programmeType: students.programmeType,
-            currentSessionId: students.currentSessionId
+            currentSessionId: students.currentSessionId,
+            studyMode: students.studyMode,
         })
         .from(students)
         .where(and(eq(students.id, studentId), isNull(students.deletedAt)))
@@ -45,6 +46,7 @@ export class CourseRegistrationService {
 
         if (!studentRecord.length) return [];
         const student = studentRecord[0];
+        const isElearningStudent = (student.studyMode || "").toLowerCase().includes("elearn");
 
         const resolved = resolveLevel(student.level, student.programmeType);
         if (!resolved) return [];
@@ -69,6 +71,10 @@ export class CourseRegistrationService {
 
         const lowerLevels = COURSE_LEVELS.filter(l => l < ownLevel);
 
+        const courseModeFilter = isElearningStudent
+            ? eq(courses.isElearning, true)
+            : or(eq(courses.isElearning, false), isNull(courses.isElearning));
+
         let available = await db.select({
             id: courses.id,
 name: sql<string>`COALESCE(${courseDepartmentSettings.courseTitle}, ${courses.name})`,
@@ -83,6 +89,7 @@ name: sql<string>`COALESCE(${courseDepartmentSettings.courseTitle}, ${courses.na
         .from(courses)
         .innerJoin(courseDepartmentSettings, eq(courses.id, courseDepartmentSettings.courseId))
         .where(and(
+            courseModeFilter,
             eq(courseDepartmentSettings.semester, semester),
             eq(courseDepartmentSettings.deptId, studentDeptId),
             or(
@@ -94,6 +101,40 @@ name: sql<string>`COALESCE(${courseDepartmentSettings.courseTitle}, ${courses.na
                     : undefined
             )
         ));
+
+        // For E-Learning students, also include general E-Learning courses (marked isUniversityRequired = true)
+        // that are open to all E-Learning students regardless of department.
+        if (isElearningStudent) {
+            const generalElearning = await db.select({
+                id: courses.id,
+                name: courses.name,
+                code: courses.code,
+                units: courses.creditUnits,
+                isUniversityRequired: courses.isUniversityRequired,
+            })
+            .from(courses)
+            .where(and(
+                eq(courses.isElearning, true),
+                eq(courses.isUniversityRequired, true)
+            ));
+
+            const seenIds = new Set(available.map((c) => c.id));
+            for (const gc of generalElearning) {
+                if (!seenIds.has(gc.id)) {
+                    available.push({
+                        id: gc.id,
+                        name: gc.name,
+                        code: gc.code,
+                        units: Number(gc.units) || 0,
+                        status: "compulsory",
+                        level: ownLevel,
+                        isUniversityRequired: gc.isUniversityRequired,
+                        capacity: null,
+                        enrolledCount: null,
+                    });
+                }
+            }
+        }
 
         // Ensure any owed carry-over course without a courseDepartmentSettings row for this dept
         // is also surfaced if it belongs to this semester.
@@ -403,6 +444,29 @@ name: sql<string>`COALESCE(${courseDepartmentSettings.courseTitle}, ${courses.na
         // Deduplicate incoming course IDs to prevent repeated insertions
         const uniqueCourseIds = Array.from(new Set((data.courseIds || []).map(Number))).filter(Boolean);
         data = { ...data, courseIds: uniqueCourseIds };
+
+        if (uniqueCourseIds.length > 0) {
+            const [stuModeRow] = await db.select({ studyMode: students.studyMode })
+                .from(students)
+                .where(eq(students.id, data.studentId))
+                .limit(1);
+            const isElearningStudent = (stuModeRow?.studyMode || "").toLowerCase().includes("elearn");
+            const selectedCourses = await db.select({ id: courses.id, code: courses.code, isElearning: courses.isElearning })
+                .from(courses)
+                .where(inArray(courses.id, uniqueCourseIds));
+
+            if (isElearningStudent) {
+                const invalid = selectedCourses.filter(c => !c.isElearning);
+                if (invalid.length > 0) {
+                    throw new Error(`E-Learning students can only register for E-Learning courses. Invalid: ${invalid.map(c => c.code).join(", ")}`);
+                }
+            } else {
+                const invalid = selectedCourses.filter(c => Boolean(c.isElearning));
+                if (invalid.length > 0) {
+                    throw new Error(`Regular students cannot register for E-Learning-only courses: ${invalid.map(c => c.code).join(", ")}`);
+                }
+            }
+        }
 
         if (!isAdminOverride) {
             const win = await this.getRegistrationWindowStatus(data.studentId, data.sessionId, data.semester);
